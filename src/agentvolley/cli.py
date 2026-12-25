@@ -155,6 +155,13 @@ def main(argv=None):
     p.add_argument("--check", action="append", default=[], metavar="CMD", help="command that must pass")
     p.add_argument("--model")
     p.add_argument("--timeout", type=int, default=30, metavar="MIN")
+    p = sub.add_parser("review", help="ask an agent to review your current changes")
+    p.add_argument("to", choices=agents.AGENTS)
+    p.add_argument("focus", nargs="?", default="")
+    p.add_argument("--repo", default=".")
+    p.add_argument("--since", default="HEAD", metavar="COMMIT", help="default: uncommitted work")
+    p.add_argument("--model")
+    p.add_argument("--timeout", type=int, default=20, metavar="MIN")
     for name, text in (("status", "progress"), ("result", "outcome")):
         sub.add_parser(name, help=text).add_argument("job", nargs="?", help="default: the newest job")
     sub.add_parser("cancel", help="stop and discard").add_argument("job")
@@ -164,6 +171,7 @@ def main(argv=None):
     p = sub.add_parser("reply", help="answer a question or ask for fixes")
     p.add_argument("job")
     p.add_argument("message")
+    p.add_argument("--decide", action="store_true", help="settle a job that is waiting for you")
     p = sub.add_parser("accept", help="stage the verified patch in your checkout")
     p.add_argument("job")
     p.add_argument("--force", action="store_true", help="accept despite failed checks or scope")
@@ -188,11 +196,15 @@ def main(argv=None):
             out = core.start(str(Path(a.repo).resolve()), a.goal, a.to, allowed_paths=a.allow, acceptance=a.accept_when,
                              checks=a.check, model=a.model, timeout_minutes=a.timeout)
             out["next"] = "volley wait %s" % out["job_id"]
+        elif a.cmd == "review":
+            out = core.review(str(Path(a.repo).resolve()), a.to, a.focus, since=a.since, model=a.model,
+                              timeout_minutes=a.timeout)
+            out["next"] = "volley wait %s" % out["job_id"]
         elif a.cmd == "wait":
             core.wait(a.job, a.seconds)
             out = core.result(a.job)
         elif a.cmd == "reply":
-            out = core.reply(a.job, a.message)
+            out = core.reply(a.job, None, a.message) if a.decide else core.reply(a.job, a.message)
         elif a.cmd == "accept":
             out = core.accept(a.job, a.force)
         elif a.cmd == "list":

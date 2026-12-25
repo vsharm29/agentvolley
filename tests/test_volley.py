@@ -120,8 +120,64 @@ class Case(unittest.TestCase):
             self.assertEqual(self.end(job)["status"], "failed")
             core.reply(job, "again")
         self.assertIn("quota", " ".join(self.end(job)["problems"]))
-        with self.assertRaisesRegex(core.VolleyError, "ask the user"):
+        out = core.reply(job, "still wrong")
+        self.assertEqual(out["status"], "needs_human")
+        self.assertEqual(out["positions"]["the user"], "still wrong")
+        self.assertIn("quota", out["positions"]["antigravity"])
+        with self.assertRaisesRegex(core.VolleyError, "waits for the user"):
             core.reply(job, "again")
+        core.reply(job, user_decision="Do it my way")
+        self.assertIn("The user has decided", (core.home() / "worktrees" / job / ".volley/task.md").read_text(encoding="utf-8"))
+        self.end(job)
+        with self.assertRaisesRegex(core.VolleyError, "only for a job"):
+            core.reply(job, user_decision="again")
+
+    def test_worker_can_disagree(self):
+        job = self.go("DISPUTE")
+        self.end(job)
+        core.reply(job, "Change it")
+        out = self.end(job)
+        self.assertEqual((out["status"], out["dispute"]), ("ready", "The spec says otherwise"))
+
+    def test_review_in_both_directions(self):
+        (self.repo / "new.txt").write_text("bad\n")
+        before = self.git("status", "--porcelain")
+        for to in agents.AGENTS:
+            with self.subTest(to=to):
+                (self.repo / "new.txt").write_text("bad\n")
+                job = core.review(str(self.repo), to, "MEDDLE")["job_id"]
+                out = self.end(job)
+                self.assertEqual((out["status"], out["verdict"]), ("reviewed", "changes"), out)
+                self.assertIn("discarded", out["warnings"][0])
+                self.assertEqual(self.git("status", "--porcelain"), before)
+                with self.assertRaises(core.VolleyError):
+                    core.accept(job, force=True)
+                (self.repo / "new.txt").write_text("good\n")  # the author fixes it, the reviewer looks again
+                core.reply(job, "Fixed")
+                self.assertEqual(self.end(job)["verdict"], "approve")
+        self.assertEqual(self.end(core.review(str(self.repo), "claude", "NOVERDICT")["job_id"])["verdict"], "unclear")
+
+    def test_review_of_committed_work_and_of_nothing(self):
+        with self.assertRaisesRegex(core.VolleyError, "nothing to review"):
+            core.review(str(self.repo), "claude")
+        (self.repo / "new.txt").write_text("good\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "second")
+        self.assertEqual(self.end(core.review(str(self.repo), "claude", since="HEAD~1")["job_id"])["verdict"], "approve")
+
+    def test_health(self):
+        for quiet, steps, minutes, expected in ((5, 3, 9, "working"), (5, 0, 2, "starting"), (200, 3, 9, "quiet"), (700, 3, 20, "stuck")):
+            out = {"seconds_since_output": quiet, "steps": steps, "minutes": minutes}
+            self.assertEqual(core._health({"status": "running"}, out)[0], expected)
+        self.assertEqual(core._health({"status": "checking"}, {"seconds_since_output": 999})[0], "checking")
+
+    def test_waiting_ends_early_when_the_agent_is_stuck(self):
+        job = self.go("SLEEP")
+        with mock.patch.object(core, "STUCK_AFTER", 1):
+            began = time.time()
+            self.assertEqual(core.wait(job, 60)["health"], "stuck")
+            self.assertLess(time.time() - began, 30)
+        core.cancel(job)
 
     def test_question_and_answer(self):
         job = self.go("ASK")
@@ -215,7 +271,7 @@ class Case(unittest.TestCase):
 
         try:
             self.assertIn("instructions", ask("initialize", protocolVersion="2025-06-18"))
-            self.assertEqual(len(ask("tools/list")["tools"]), 8)
+            self.assertEqual(len(ask("tools/list")["tools"]), 9)
             out = ask("tools/call", name="volley_start", arguments={"repo": str(self.repo), "goal": "Build", "checks": [CHECK]})
             job = json.loads(out["content"][0]["text"])
             self.assertEqual(job["to"], "claude")  # Antigravity's default partner

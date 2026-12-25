@@ -13,5 +13,7 @@ description: Delegate a self-contained coding task to Antigravity in the backgro
    - Good: `volley_accept`. This stages the changes and does not commit.
    - Needs work: `volley_reply` with specific fixes.
    - `needs_input`: answer with `volley_reply`, or ask the user if you do not know.
-   - After two fix rounds: stop and ask the user.
-6. **Report** what changed, which checks passed and any warnings.
+   - `dispute`: weigh the evidence. Change your mind if it is right.
+   - `needs_human`: stop, show the user both sides fairly, and pass on their answer as `user_decision`.
+6. **Second opinion.** Call `volley_review` to have your own work checked instead of done. Verify each point before you act on it.
+7. **Report** what changed, which checks passed and any warnings.

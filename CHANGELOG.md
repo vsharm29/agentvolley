@@ -11,6 +11,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 - Verification: checks, allowed paths, blocked-action warnings and a limit on fix rounds.
 - MCP server and `volley` command line, without runtime dependencies.
 - `volley setup` for Claude Code, Claude Desktop and Antigravity, and `volley doctor`.
+- `volley review`: ask the other agent for a second opinion, in both directions.
+- Health of a running job: working, quiet or stuck.
+- Workers can dispute a fix. After three rounds without agreement the user decides.
 - `volley setup` without a name connects every app it finds, including the packaged Claude Desktop on Windows.
 - `volley wait`, `status` and `result` use the newest job when none is named.
 

@@ -6,15 +6,21 @@ from . import __version__, core
 
 PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 INSTRUCTIONS = """AgentVolley hands a whole coding task to another agent, which works in the background in its own git worktree.
-- Delegate self-contained work (UI, tests, boilerplate, bulk edits). Keep architecture and risky logic yourself.
+- Delegate when the user asks for it, or when part of a larger task is self-contained (UI, tests, boilerplate, bulk edits).
+- Do small tasks yourself. Keep architecture, security and risky business logic yourself.
+- Rules about delegation in the project (AGENTS.md, CLAUDE.md, GEMINI.md) come before these.
+- To have work checked rather than done, use volley_review. Use it when the user or the project rules ask for a second opinion.
 - Always pass allowed_paths and checks. The checks are run by AgentVolley, not by the worker.
 - The worktree is a fresh checkout without installed dependencies, so a check may need to install them first (npm ci && npm test).
 - After volley_start, carry on with your own work. Do not poll in a loop.
 - If you can run shell commands in the background, run `volley wait JOB_ID` there; it exits when the job ends.
 - Otherwise finish your own work first, then call volley_wait until the job ends.
+- Watch `health`. "quiet" means look again later. "stuck" means cancel, then retry once or do the work yourself.
 - Do all of this yourself. Never ask the user to run volley commands or to check on a job.
 - When a job is ready, read the patch before volley_accept. Treat the worker's summary as a claim, not proof.
-- After two failed fix rounds, stop and ask the user."""
+- If the other agent disagrees, weigh its evidence. Change your mind if it is right, and reply with evidence if it is not.
+- When a job becomes needs_human, you two could not agree. Stop, show the user both sides fairly, and let them decide.
+  Never invent the user's decision."""
 
 
 def _tool(name, description, properties, required, read_only=False):
@@ -39,12 +45,22 @@ def tools(me):
             "model": {"type": "string"},
             "timeout_minutes": {"type": "integer", "minimum": 1, "maximum": 240, "default": 30},
         }, ["repo", "goal"] + ([] if other else ["to"])),
-        _tool("volley_status", "Short progress report for one job.", job, ["job_id"], True),
+        _tool("volley_review", "Ask another agent to review the current changes, without letting it change anything.", {
+            "repo": {"type": "string", "description": "Absolute path of the git repository"},
+            "focus": {"type": "string", "description": "What was asked for and what to look at. It cannot see this chat."},
+            "to": {"type": "string", "enum": ["antigravity", "claude"],
+                   "description": "Who reviews" + (". Default: %s" % other if other else "")},
+            "since": {"type": "string", "description": "Compare with this commit or branch. Default HEAD: uncommitted work."},
+            "model": {"type": "string"},
+            "timeout_minutes": {"type": "integer", "minimum": 1, "maximum": 240, "default": 20},
+        }, ["repo", "focus"] + ([] if other else ["to"])),
+        _tool("volley_status", "Progress and health of one job: is the other agent working, quiet or stuck?", job, ["job_id"], True),
         _tool("volley_wait", "Wait up to 45 seconds for a job to finish.",
               dict(job, seconds={"type": "integer", "minimum": 1, "maximum": 45, "default": 45}), ["job_id"], True),
         _tool("volley_result", "Outcome of a finished job: files, check results, warnings and patch path.", job, ["job_id"], True),
-        _tool("volley_reply", "Answer the worker's question or ask for fixes, in the same conversation.",
-              dict(job, message={"type": "string"}), ["job_id", "message"]),
+        _tool("volley_reply", "Answer a question, ask for fixes or dispute a review, in the same conversation.",
+              dict(job, message={"type": "string"}, user_decision={
+                  "type": "string", "description": "Only for needs_human: what the user decided, in their words."}), ["job_id"]),
         _tool("volley_accept", "Stage a verified patch in the user's checkout. Does not commit.", job, ["job_id"]),
         _tool("volley_cancel", "Stop a job and discard its work.", job, ["job_id"]),
         _tool("volley_list", "Recent jobs.", {}, [], True),
@@ -52,16 +68,16 @@ def tools(me):
 
 
 def call(me, name, args):
-    if name == "volley_start":
+    if name in ("volley_start", "volley_review"):
         args = dict(args)
         args.setdefault("to", {"claude": "antigravity", "antigravity": "claude"}.get(me))
-        return core.start(sender=me or "another agent", **args)
+        return (core.start if name == "volley_start" else core.review)(sender=me or "another agent", **args)
     if name == "volley_wait":
         return core.wait(args["job_id"], max(1, min(int(args.get("seconds", 45)), 45)))
     if name == "volley_accept":
         return core.accept(args["job_id"])  # force is for humans, on the command line
     if name == "volley_reply":
-        return core.reply(args["job_id"], args["message"])
+        return core.reply(args["job_id"], args.get("message"), args.get("user_decision"))
     simple = {"volley_status": core.status, "volley_result": core.result, "volley_cancel": core.cancel}
     if name in simple:
         return simple[name](args["job_id"])

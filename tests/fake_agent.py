@@ -102,6 +102,15 @@ if "ASK" in task and not resumed:
     Path(".volley/question.md").write_text("Which colour?")
     done()
     sys.exit(0)
+if task.startswith("# Review"):
+    diff = Path(".volley/changes.diff").read_text(encoding="utf-8")
+    if "MEDDLE" in task:
+        Path("extra.txt").write_text("x")
+    if "NOVERDICT" not in task:
+        good = "+good" in diff
+        Path(".volley/result.md").write_text("VERDICT: %s\n%s" % ("approve" if good else "changes", "fine" if good else "bad line"))
+    done()
+    sys.exit(0)
 if "NOTHING" in task or "DENIED" in task:
     done()
     sys.exit(0)
@@ -115,6 +124,8 @@ if "BLOCKED" in task and not chat:
     print("notice: run_command was denied", file=sys.stderr)
 Path("app").mkdir(exist_ok=True)
 tool("Write", "app/page.txt")
+if "DISPUTE" in task and resumed:
+    Path(".volley/dispute.md").write_text("The spec says otherwise")
 good = resumed or "BROKEN" not in task
 Path("app/page.txt").write_text("good नमस्ते\n" if good else "bad\n", encoding="utf-8")
 if "STRAY" in task:

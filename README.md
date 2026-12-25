@@ -56,10 +56,19 @@ There is no server to keep running. The app starts a small helper, and each job 
 | A blocked action was skipped without an error | Adds a warning to the result |
 | Files changed outside the allowed paths | The job becomes `out_of_scope`, and the checks are not run |
 | The worker needs a decision | The job becomes `needs_input`, and your reply continues the same conversation |
-| Endless fix loops | Stops after two fix rounds and tells the agent to ask you |
+| The agents disagree | The worker can dispute a fix with evidence. After three rounds the job becomes `needs_human`, and you hear both sides and decide |
+| The other agent is slow | Its health is reported as `working`, `quiet` or `stuck`, judged by its actual output |
 | A job hangs | Stops it at the time limit |
 
 Accepted work is **staged, never committed**. Your checkout is not touched before that.
+
+## Second opinions
+
+*"Ask Claude to review what you just did."* A review job shows the other agent your current changes, committed or not. It answers `approve` or `changes` with reasons, and it cannot change your files. The agents can then discuss it until they agree, or until you have to decide.
+
+## Telling the agents when to delegate
+
+They delegate when you ask, or when part of a larger task stands on its own. To set your own rules for a project, copy the section in [examples/AGENTS.md](examples/AGENTS.md) into its `AGENTS.md`.
 
 ## Who can send, who can receive
 
@@ -78,10 +87,11 @@ The agents do all of this for you. The commands are for looking under the hood.
 |---|---|
 | `volley setup` / `volley doctor --live` | Connect the apps, or test both agents |
 | `volley start <agent> "<goal>" --allow PATH --check CMD` | Give a task to `antigravity` or `claude` |
+| `volley review <agent> "<focus>" --since COMMIT` | Get a second opinion on your current changes |
 | `volley status [job]` / `volley list` | See progress |
 | `volley wait [job]` | Block until the job ends, then print the outcome |
 | `volley result [job]` | Files, check results, warnings and patch path |
-| `volley reply <job> "<message>"` | Answer a question or ask for fixes |
+| `volley reply <job> "<message>"` | Answer a question or ask for fixes. Add `--decide` to settle a disagreement |
 | `volley accept <job>` / `volley cancel <job>` | Stage the patch, or discard the work |
 
 Agents get the same actions as MCP tools. See [docs/configuration.md](docs/configuration.md) for settings and file locations, and [docs/troubleshooting.md](docs/troubleshooting.md) if something is stuck.

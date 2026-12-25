@@ -160,7 +160,7 @@ class Round:
 
     def run(self):
         deadline = time.time() + self.job["timeout_minutes"] * 60
-        self.save(status="running", step="starting")
+        self.save(status="running", step="starting", began=time.time())
         code, reader, stderr = self.run_agent(deadline)
         warnings = []
         if self.stop == "canceled":
@@ -183,6 +183,16 @@ class Round:
         denied = [line for line in stderr.splitlines() if re.search(r"denied|permission|approv", line, re.I)]
         if denied:
             warnings.append("The agent reported: " + " | ".join(denied)[:600])
+        if self.job.get("kind") == "review":
+            found = re.match(r"\W*VERDICT\W+(approve|changes)\b", summary or "", re.I)
+            if files:
+                warnings.append("The reviewer edited files. Those edits were discarded.")
+            return self.finish("reviewed", summary=summary, warnings=warnings,
+                               verdict=found.group(1).lower() if found else "unclear")
+        dispute = read_note(self.job["tree"], "dispute.md", 2000)
+        if dispute:
+            self.state["dispute"] = dispute
+            warnings.append("The worker disagrees with something. Read 'dispute' before you decide.")
         outside = [f for f in files if not core.in_scope(f, self.job["allowed_paths"])]
         if not files:
             return self.finish("no_changes", files=files, summary=summary, warnings=warnings)

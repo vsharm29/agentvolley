@@ -27,7 +27,7 @@ Job folders are kept after a job ends. Delete old ones whenever you like.
 
 ## Job statuses
 
-`queued` → `running` → `checking` → one of `ready`, `checks_failed`, `out_of_scope`, `no_changes`, `needs_input`, `failed`, `timed_out`, `canceled`. A `ready` job becomes `accepted`. `lost` means the background process disappeared, for example after a restart.
+`queued` → `running` → `checking` → one of `ready`, `reviewed`, `checks_failed`, `out_of_scope`, `no_changes`, `needs_input`, `failed`, `timed_out`, `canceled`. A `ready` job becomes `accepted`. `needs_human` means the agents could not agree in three rounds and the job waits for your decision. `lost` means the background process disappeared, for example after a restart.
 
 ## Manual MCP setup
 
