@@ -26,6 +26,9 @@ version = { attr = "agentvolley.__version__" }
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+agentvolley = ["bin/*.exe"]  # the widget, only there while the Windows package is built
+
 [project.urls]
 Homepage = "https://github.com/vsharm29/agentvolley"
 Issues = "https://github.com/vsharm29/agentvolley/issues"

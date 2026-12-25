@@ -26,7 +26,9 @@ AgentVolley lets Claude and Antigravity hand coding tasks and reviews to each ot
 - `src/agentvolley/mcp.py`: minimal stdio MCP server exposing the `volley_*` tools.
 - `src/agentvolley/rules.py`: manages marked delegation-rule blocks in personal and project instruction files.
 - `src/agentvolley/runner.py`: detached process that runs one job round, snapshots changes, and runs checks.
-- `widget/`: desktop widget for Windows (Tauri, not in the Python package). It only reads `~/.agentvolley`. `ui/moods.mjs` decides what to show.
+- `src/agentvolley/widget.py`: installs, starts and stops the desktop widget (`volley widget`).
+- `.github/windows-wheel.sh`: builds the Windows package with the widget inside. Used by pull requests and releases.
+- `widget/`: source of the desktop widget for Windows (Tauri). Only the finished program goes into the Windows package. It only reads `~/.agentvolley`. `ui/moods.mjs` decides what to show.
 - `tests/fake_agent.py`: stand-in for `agy` and `claude` used by the tests.
 
 ## Rules

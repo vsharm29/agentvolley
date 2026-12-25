@@ -14,7 +14,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
-from agentvolley import acp, agents, cli, core, limits, log, mcp, rules  # noqa: E402
+from agentvolley import acp, agents, cli, core, limits, log, mcp, rules, widget  # noqa: E402
 
 FAKE = str(ROOT / "tests" / "fake_agent.py")
 CHECK = '"%s" check.py' % sys.executable
@@ -741,6 +741,79 @@ class Case(unittest.TestCase):
             cli.setup("antigravity")
             cli.setup("antigravity", remove=True)
         self.assertEqual(json.loads(path.read_text()), {"mcpServers": {"other": {"command": "x"}}})
+
+    @contextlib.contextmanager
+    def windows(self, version=b"one"):
+        """A Windows computer with the widget in the package, without touching the real one."""
+        program = Path(self.tmp.name) / "package" / widget.EXE
+        program.parent.mkdir(exist_ok=True)
+        program.write_bytes(version)
+        with mock.patch.object(widget, "packaged", return_value=program), mock.patch.object(widget.sys, "platform", "win32"), \
+                mock.patch.object(widget, "has_webview", return_value=True) as webview, \
+                mock.patch.object(widget, "_start_with_windows") as login, mock.patch.object(widget, "_stop") as stop, \
+                mock.patch.object(widget, "_launch") as launch, mock.patch("builtins.print"):
+            yield mock.Mock(webview=webview, login=login, stop=stop, launch=launch)
+
+    def test_widget_runs_from_a_copy_and_is_replaced_by_a_newer_one(self):
+        copy = widget.folder() / widget.EXE
+        with self.windows() as pc:
+            self.assertEqual(cli.main(["widget"]), 0)
+            pc.login.assert_called_with(copy)
+            pc.launch.assert_called_once_with(copy)
+            self.assertEqual(cli.main(["widget"]), 0)
+            self.assertEqual(pc.stop.call_count, 1)  # the second time it was already up to date
+        with self.windows(b"two") as pc:
+            self.assertFalse(widget.current())
+            cli.set_widget()  # what `volley setup` does after an upgrade
+            pc.stop.assert_called_once()
+            self.assertEqual(copy.read_bytes(), b"two")
+            self.assertEqual(cli.main(["widget", "--off"]), 0)
+            pc.login.assert_called_with(None)
+            self.assertFalse(copy.exists())
+            pc.launch.reset_mock()
+            cli.set_widget()  # a no is remembered
+            pc.launch.assert_not_called()
+
+    def test_setup_asks_about_the_widget_once(self):
+        with self.windows() as pc, mock.patch("sys.stdin") as stdin, mock.patch("builtins.input", return_value="n") as ask:
+            stdin.isatty.return_value = False
+            cli.set_widget()
+            self.assertIsNone(widget.wanted())  # nobody was there to answer
+            stdin.isatty.return_value = True
+            cli.set_widget()
+            cli.set_widget()
+            ask.assert_called_once()
+            pc.launch.assert_not_called()
+            widget.forget()
+            self.assertIsNone(widget.wanted())
+
+    def test_widget_waits_for_windows_to_let_go(self):
+        with self.windows(), mock.patch.object(widget.time, "sleep"):
+            real, tries = widget.shutil.copyfile, []
+
+            def busy(*args):
+                tries.append(1)
+                if len(tries) < 3:
+                    raise PermissionError("in use")
+                return real(*args)
+
+            with mock.patch.object(widget.shutil, "copyfile", side_effect=busy):
+                self.assertEqual(cli.main(["widget"]), 0)
+            self.assertEqual(len(tries), 3)
+
+    def test_widget_says_what_is_missing(self):
+        with self.windows() as pc:
+            pc.webview.return_value = False
+            self.assertEqual(cli.main(["widget"]), 1)
+            pc.launch.assert_not_called()
+            self.assertIsNone(widget.wanted())
+        shown = io.StringIO()
+        with mock.patch.object(widget, "packaged", return_value=None), mock.patch.object(widget.sys, "platform", "linux"), \
+                contextlib.redirect_stdout(shown):
+            self.assertEqual(cli.main(["widget"]), 1)
+            self.assertIsNone(cli.set_widget())  # setup does not mention it there
+        self.assertIn("only made for Windows", shown.getvalue())
+        self.assertEqual(len(shown.getvalue().splitlines()), 1)
 
     def test_mcp_end_to_end(self):
         env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))

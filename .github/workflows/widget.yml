@@ -1,10 +1,14 @@
 name: widget
-# Pull requests that touch the widget run tests. Started by hand: also builds the Windows installer.
+# Pull requests that touch the widget: test it, and install the finished package on a real Windows computer.
+# Releases: the same, and the program goes into the Windows package.
 on:
   pull_request:
     paths:
       - "widget/**"
+      - "src/agentvolley/widget.py"
       - ".github/workflows/widget.yml"
+      - ".github/windows-wheel.sh"
+  workflow_call:
   workflow_dispatch:
 concurrency:
   group: widget-${{ github.workflow }}-${{ github.ref }}
@@ -12,15 +16,22 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  test:
+  widget:
     # Private repositories pay for these minutes, so there it only runs when started by hand.
     if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
     runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
       - uses: actions/cache@v4
         with:
           path: |
@@ -28,40 +39,25 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             widget/src-tauri/target
-          key: ${{ runner.os }}-widget-test-${{ hashFiles('widget/src-tauri/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-widget-test-
-      - name: Run JavaScript tests
+          key: ${{ runner.os }}-widget-${{ hashFiles('widget/src-tauri/Cargo.lock') }}
+      - name: Test what the widget shows
         working-directory: widget
         run: node --test tests/moods.test.mjs
-      - name: Run Rust tests
+      - name: Test how it reads the jobs
         working-directory: widget/src-tauri
         run: cargo test --locked
-  installer:
-    needs: test
-    if: ${{ github.event_name == 'workflow_dispatch' }}
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            widget/src-tauri/target
-          key: ${{ runner.os }}-widget-installer-${{ hashFiles('widget/src-tauri/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-widget-installer-
-      - name: Build Windows installer
+      - name: Build the program
         working-directory: widget/src-tauri
-        run: npx --yes @tauri-apps/cli@2.13.1 build
+        run: cargo build --release --locked --features tauri/custom-protocol
+      - name: Build the Windows package
+        run: bash .github/windows-wheel.sh widget/src-tauri/target/release/agentvolley-widget.exe
+      - name: Install it, start the widget, replace it and turn it off
+        run: |
+          python -m pip install dist/*.whl
+          python -P widget/tests/installed.py dist/*.whl
       - uses: actions/upload-artifact@v4
         with:
-          name: agentvolley-widget-windows
-          path: widget/src-tauri/target/release/bundle/nsis/*.exe
+          name: widget
+          path: widget/src-tauri/target/release/agentvolley-widget.exe
           if-no-files-found: error
           retention-days: 7
