@@ -5,7 +5,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -238,24 +237,29 @@ def setup_file(app, path, entry, remove):
 def live_chat(base, ask="Reply with only OK", seconds=180):
     """Talk to agy once. With ask=None it only opens a session, which costs nothing."""
     reader = agents.Reader("antigravity")
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-        proc = runner.spawn(base + ["acp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, cwd=folder)
-        timer = threading.Timer(seconds, runner.kill_tree, [proc])
-        timer.start()
-        try:
-            client = acp.Client(proc, reader, lambda line: None)
-            session = client.open(folder)
-            if ask:
-                client.prompt(session, ask)
-            else:
-                reader.ok = True
-        except (acp.AcpError, OSError) as exc:
-            reader.ok, reader.error = False, str(exc)
-        finally:
-            timer.cancel()
-            runner.hang_up(proc)
-            proc.stdout.close()
+    # A folder that stays. On Windows a temporary one cannot be deleted while agy or one of its MCP servers
+    # is still closing, and Python 3.12 then retries without end.
+    folder = core.home() / "check"
+    folder.mkdir(parents=True, exist_ok=True)
+    proc = runner.spawn(base + ["acp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL, cwd=str(folder))
+    timer = threading.Timer(seconds, runner.kill_tree, [proc])
+    timer.start()
+    try:
+        client = acp.Client(proc, reader, lambda line: None)
+        session = client.open(folder)
+        if ask:
+            client.prompt(session, ask)
+        else:
+            reader.ok = True
+    except (acp.AcpError, OSError) as exc:
+        reader.ok, reader.error = False, str(exc)
+    finally:
+        timer.cancel()
+        if not ask:
+            runner.kill_tree(proc)  # nothing to save, so do not leave MCP servers behind
+        runner.hang_up(proc)
+        proc.stdout.close()
     return bool(reader.ok), (reader.final if reader.ok else reader.error) or ""
 
 

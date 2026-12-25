@@ -99,6 +99,13 @@ class Case(unittest.TestCase):
                     self.assertIn("not signed in", out["problems"][0])
                     self.assertIn(agents.login_command(to), out["next"])
 
+    def test_sign_in_check_deletes_no_folder(self):
+        # On Windows agy may still hold it. With Python 3.12 that ended in a RecursionError.
+        with mock.patch("shutil.rmtree", side_effect=AssertionError), mock.patch("os.rmdir", side_effect=AssertionError):
+            self.assertIs(cli.signed_in("antigravity"), True)
+            self.assertIs(cli.signed_in("antigravity"), True)
+        self.assertTrue((core.home() / "check").is_dir())
+
     def test_setup_offers_the_sign_in(self):
         for answer, logins in (("n", 0), ("", 2)):
             with mock.patch.object(cli, "signed_in", return_value=False), mock.patch("builtins.print"), \
