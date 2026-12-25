@@ -99,6 +99,29 @@ class Case(unittest.TestCase):
         self.assertEqual(self.end(self.go("NOTHING"))["status"], "no_changes")
         self.assertIn("nothing has been verified", " ".join(self.end(self.go("x", checks=[]))["warnings"]))
 
+    def test_denied_command_that_agy_reports_as_success(self):
+        out = self.end(self.go("DENIED"))  # the shape seen with a real agy on Windows
+        self.assertEqual(out["status"], "no_changes")
+        self.assertIn("Blocked actions: command", out["warnings"])
+
+    def test_only_antigravity_is_told_not_to_run_commands(self):
+        for to, told in (("antigravity", True), ("claude", False)):
+            job = self.go("Build", to)
+            task = (core.home() / "worktrees" / job / ".volley/task.md").read_text(encoding="utf-8")
+            self.assertEqual("Do not run shell commands" in task, told)
+            self.end(job)
+
+    def test_wait_without_a_job_uses_the_newest(self):
+        self.end(self.go("Build"))
+        job = self.go("Build")
+        with mock.patch("builtins.print") as shown:
+            self.assertEqual(cli.main(["wait"]), 0)
+        self.assertEqual(json.loads(shown.call_args[0][0])["job_id"], job)
+
+    def test_doctor_shows_the_message_not_the_json(self):
+        self.assertEqual(agents.answer('{"usage": {"n": 1}, "result": "Not logged in"}'), "Not logged in")
+        self.assertEqual(agents.answer("plain"), "plain")
+
     def test_status_then_cancel_kills_children(self):
         job = self.go("SLEEP")
         for _ in range(100):

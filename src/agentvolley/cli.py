@@ -52,6 +52,18 @@ def setup(app):
     return 0
 
 
+def live_test(agent, base):
+    try:
+        proc = subprocess.run(base + ["--output-format", "json", "-p", "Reply with only OK"], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=420, cwd=str(Path.home()))
+    except subprocess.TimeoutExpired:
+        return False, "no answer after 7 minutes. " + (core.SLOW_START if agent == "antigravity" else "")
+    except OSError as exc:
+        return False, str(exc)
+    texts = [t.decode("utf-8", "replace").strip() for t in (proc.stdout, proc.stderr)]
+    return proc.returncode == 0, agents.answer(texts[0] or texts[1])[:300]
+
+
 def doctor(live):
     healthy = bool(shutil.which("git"))
     print("%-12s %s" % ("git", shutil.which("git") or "MISSING"))
@@ -60,16 +72,11 @@ def doctor(live):
         print("%-12s %s" % (agent, " ".join(base) if base else "MISSING"))
         healthy = healthy and bool(base)
         if base and live:
-            try:
-                proc = subprocess.run(base + ["--output-format", "json", "-p", "Reply with only OK"],
-                                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                      timeout=180, cwd=str(Path.home()))
-                text = (proc.stdout if proc.returncode == 0 else proc.stderr or proc.stdout).decode("utf-8", "replace")
-                print("  live test: %s %s" % ("ok" if proc.returncode == 0 else "FAILED", text.strip()[:200]))
-                healthy = healthy and proc.returncode == 0
-            except (OSError, subprocess.TimeoutExpired) as exc:
-                healthy = False
-                print("  live test: FAILED %s" % exc)
+            print("  live test: waiting for an answer (agy can take several minutes)...", flush=True)
+            began = time.time()
+            passed, text = live_test(agent, base)
+            print("  live test: %s after %ds: %s" % ("ok" if passed else "FAILED", time.time() - began, text))
+            healthy = healthy and passed
     if not live:
         print("Run `volley doctor --live` to test sign-in. It sends one tiny prompt to each agent.")
     return 0 if healthy else 1
@@ -91,10 +98,11 @@ def main(argv=None):
     p.add_argument("--check", action="append", default=[], metavar="CMD", help="command that must pass")
     p.add_argument("--model")
     p.add_argument("--timeout", type=int, default=30, metavar="MIN")
-    for name, text in (("status", "progress"), ("result", "outcome"), ("cancel", "stop and discard")):
-        sub.add_parser(name, help=text).add_argument("job")
+    for name, text in (("status", "progress"), ("result", "outcome")):
+        sub.add_parser(name, help=text).add_argument("job", nargs="?", help="default: the newest job")
+    sub.add_parser("cancel", help="stop and discard").add_argument("job")
     p = sub.add_parser("wait", help="block until the job ends, then print the outcome")
-    p.add_argument("job")
+    p.add_argument("job", nargs="?", help="default: the newest job")
     p.add_argument("--seconds", type=int, default=5 * 3600)
     p = sub.add_parser("reply", help="answer a question or ask for fixes")
     p.add_argument("job")
@@ -111,6 +119,8 @@ def main(argv=None):
     p.add_argument("--live", action="store_true")
     a = parser.parse_args(argv)
     try:
+        if a.cmd in ("status", "wait", "result") and not a.job:
+            a.job = core.latest_job()
         if a.cmd == "mcp":
             return mcp.serve(a.me)
         if a.cmd == "setup":
@@ -120,6 +130,7 @@ def main(argv=None):
         if a.cmd == "start":
             out = core.start(str(Path(a.repo).resolve()), a.goal, a.to, allowed_paths=a.allow, acceptance=a.accept_when,
                              checks=a.check, model=a.model, timeout_minutes=a.timeout)
+            out["next"] = "volley wait %s" % out["job_id"]
         elif a.cmd == "wait":
             core.wait(a.job, a.seconds)
             out = core.result(a.job)

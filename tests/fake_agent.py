@@ -19,21 +19,23 @@ def tool(name, path, error=None):
         emit({"type": "assistant", "session_id": "s-1", "message": {"content": [
             {"type": "tool_use", "name": name, "input": {"file_path": path}}]}})
     else:
-        info = {"name": name, "parameters": {"path": path}}
+        info = {"name": name, "parameters": {"Path": path}}
         if error:
             info["error"] = {"message": error}
-        emit({"type": "step_update", "step_type": "tool", "state": "ACTIVE", "tool_info": info})
+        emit({"event": "step_update", "step_update": {"conversation_id": "c-1", "step_type": "tool",
+              "state": "ERROR" if error else "ACTIVE", "tool_info": info}})
 
 
 def done(ok=True):
     if kind == "claude":
         emit({"type": "result", "subtype": "success", "is_error": not ok, "result": "done", "session_id": "s-1"})
     else:
-        emit({"type": "result", "status": "SUCCESS" if ok else "ERROR", "response": "done",
-              "conversation_id": "c-1", "error": None if ok else "quota"})
+        denied = [{"action": "command", "display_name": "Bash"}] if "DENIED" in task else []
+        emit({"event": "result", "result": {"status": "SUCCESS" if ok else "ERROR", "conversation_id": "c-1",
+              "response": "" if denied else "done", "error": None if ok else "quota", "denied_actions": denied}})
 
 
-emit({"type": "init", "conversation_id": "c-1"} if kind == "agy" else {"type": "system", "subtype": "init", "session_id": "s-1"})
+emit({"event": "init", "conversation_id": "c-1", "init": {}} if kind == "agy" else {"type": "system", "subtype": "init", "session_id": "s-1"})
 if "SLEEP" in task:
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
     Path("child.pid").write_text(str(child.pid))
@@ -47,7 +49,7 @@ if "ASK" in task and not resumed:
     Path(".volley/question.md").write_text("Which colour?")
     done()
     sys.exit(0)
-if "NOTHING" in task:
+if "NOTHING" in task or "DENIED" in task:
     done()
     sys.exit(0)
 if "BLOCKED" in task:

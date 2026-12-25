@@ -10,6 +10,7 @@ All are optional environment variables.
 | `VOLLEY_MAX_JOBS` | `4` | Jobs that may run at the same time |
 | `VOLLEY_AGY_CMD` | `agy` on PATH | Path to the command, or a JSON list of arguments |
 | `VOLLEY_CLAUDE_CMD` | `claude` on PATH | Same, for Claude |
+| `VOLLEY_AGY_COMMANDS` | not set | Set to `1` if you pre-approved commands in the `agy` settings. Otherwise Antigravity is told not to run any |
 
 ## Files
 

@@ -5,7 +5,7 @@
 [![test](https://github.com/vsharm29/agentvolley/actions/workflows/test.yml/badge.svg)](https://github.com/vsharm29/agentvolley/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> **Alpha.** The logic is tested with stand-in agents. Testing with real `agy` and `claude` sessions is in progress. Expect rough edges.
+> **Alpha.** Automated tests use stand-in agents on Windows, macOS and Linux. Testing with real `agy` and `claude` sessions is in progress. Expect rough edges.
 
 You tell one agent: *"Ask Antigravity to build the dashboard page, and verify it."* AgentVolley gives the task to the other agent in the background, runs your tests on the result, and hands back a patch to review. It works in the other direction too.
 
@@ -76,13 +76,13 @@ Accepted work is **staged, never committed**. Your checkout is not touched befor
 | Command | Purpose |
 |---|---|
 | `volley start <agent> "<goal>" --allow PATH --check CMD` | Give a task to `antigravity` or `claude` |
-| `volley status <job>` / `volley list` | See progress |
-| `volley wait <job>` | Block until the job ends, then print the outcome |
-| `volley result <job>` | Files, check results, warnings and patch path |
+| `volley status [job]` / `volley list` | See progress |
+| `volley wait [job]` | Block until the job ends, then print the outcome |
+| `volley result [job]` | Files, check results, warnings and patch path |
 | `volley reply <job> "<message>"` | Answer a question or ask for fixes |
 | `volley accept <job>` / `volley cancel <job>` | Stage the patch, or discard the work |
 
-Agents get the same actions as MCP tools. See [docs/configuration.md](docs/configuration.md) for settings and file locations.
+Agents get the same actions as MCP tools. See [docs/configuration.md](docs/configuration.md) for settings and file locations, and [docs/troubleshooting.md](docs/troubleshooting.md) if something is stuck.
 
 ## Safety
 

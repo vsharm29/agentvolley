@@ -76,12 +76,22 @@ TASK = """# Task from {sender}
 - Work only inside the current directory. It is a disposable git worktree.
 - Do not commit, push, merge or switch branches.
 - Do not hand this task to another agent.
-- After you stop, these commands are run against your work: {checks}
+{commands}- After you stop, these commands are run against your work: {checks}
 - If you are missing a decision only the sender can make, write the question to
   `.volley/question.md` and stop. Do not guess.
 - Otherwise finish by writing `.volley/result.md`: what you changed, what you
   could not do, and anything the reviewer should look at. Keep it under 300 words.
 """
+
+
+# agy ends the whole run, and calls it a success, when a command is not pre-approved.
+NO_COMMANDS = """- Do not run shell commands, not even to list files. They are not approved here, and
+  trying one ends your run. Use your file tools to find, read, create and edit files.
+"""
+
+
+def _commands(agent):
+    return NO_COMMANDS if agent == "antigravity" and not os.environ.get("VOLLEY_AGY_COMMANDS") else ""
 
 
 def _bullets(items, empty):
@@ -120,7 +130,7 @@ def start(repo, goal, to, sender="the user", allowed_paths=None, acceptance=None
     folder.mkdir(parents=True)
     tree.parent.mkdir(parents=True, exist_ok=True)
     git(root, "worktree", "add", "--detach", str(tree), base)
-    task = TASK.format(sender=sender, goal=goal.strip(),
+    task = TASK.format(sender=sender, goal=goal.strip(), commands=_commands(to),
                        paths=_bullets(allowed_paths, "Any file, but change only what the task needs."),
                        acceptance=_bullets(acceptance, "The goal above is met."),
                        checks=", ".join("`%s`" % c for c in checks) or "(none given)")
@@ -155,6 +165,17 @@ def _launch(folder, tree, task):
                          stdout=log, stderr=log, cwd=str(folder), env=env, close_fds=True, **kwargs)
 
 
+SLOW_START = ("agy is slow to start, often because it waits up to 5 minutes for an MCP server that does not answer. "
+              "The job continues after that. See docs/troubleshooting.md.")
+
+
+def latest_job():
+    jobs = list_jobs(limit=1)
+    if not jobs:
+        raise VolleyError("There are no jobs yet.")
+    return jobs[0]["job_id"]
+
+
 def status(job_id):
     folder = job_dir(job_id)
     job, state = read_json(folder / "job.json"), read_json(folder / "state.json")
@@ -167,6 +188,8 @@ def status(job_id):
     if state["status"] in ACTIVE:
         out.update(current_step=state.get("step"), steps=state.get("steps", 0),
                    seconds_since_output=round(time.time() - state.get("last_output", time.time())))
+        if job["to"] == "antigravity" and not out["steps"] and out["seconds_since_output"] > 60:
+            out["hint"] = SLOW_START
     if state.get("question"):
         out["question"] = state["question"]
     return out
@@ -185,7 +208,7 @@ NEXT = {
     "ready": "Review the patch yourself, then accept, or reply with fixes.",
     "checks_failed": "Reply with what to fix.",
     "out_of_scope": "The worker changed files it was not allowed to. Reply, or cancel.",
-    "no_changes": "Nothing was changed. Read the summary, then reply or cancel.",
+    "no_changes": "Nothing was changed. Read the warnings and summary, then reply or cancel.",
     "needs_input": "Answer the question with reply. Ask the user if you do not know.",
     "failed": "Read the problems. Reply to retry, or cancel.",
     "timed_out": "Reply to continue, or cancel and split the task.",
@@ -224,7 +247,7 @@ def reply(job_id, message):
     state = {"status": "queued", "round": state["round"] + 1, "fixes": state["fixes"], "answers": state["answers"],
              "session": state.get("session"), "heartbeat": time.time()}
     state[counter] += 1
-    task = TASK.format(sender=job["from"], paths=_bullets(job["allowed_paths"], "Any file, but change only what the task needs."),
+    task = TASK.format(sender=job["from"], commands=_commands(job["to"]), paths=_bullets(job["allowed_paths"], "Any file, but change only what the task needs."),
                        acceptance="The original task is met and the message above is dealt with.",
                        checks=", ".join("`%s`" % c for c in job["checks"]) or "(none given)",
                        goal="%s\n\n%s\n\n## Original task\n%s" % (

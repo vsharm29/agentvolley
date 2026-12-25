@@ -58,6 +58,15 @@ def _dig(obj, *names):
     return None
 
 
+def answer(text):
+    """The readable part of a one-shot JSON reply, or the text itself."""
+    try:
+        found = _dig(json.loads(text), "result", "response", "error")
+    except ValueError:
+        found = None
+    return str(found or text).strip()
+
+
 def _claude_tools(event):
     message = event.get("message")
     content = message.get("content") if isinstance(message, dict) else None
@@ -97,14 +106,14 @@ class Reader:
             tool = _dig(event, "tool_info")
             if isinstance(tool, dict):
                 state = _dig(event, "state")
-                if state != "DONE":
+                if state not in ("DONE", "ERROR"):
                     self._tool(tool.get("name"), tool.get("parameters"))
                 error = tool.get("error")
                 if error and re.search(r"denied|permission|approv", json.dumps(error), re.I):
                     self.blocked.append(str(tool.get("name")))
 
     def _tool(self, name, args):
-        target = _dig(args, "file_path", "path", "command", "pattern", "TargetFile", "CommandLine")
+        target = _dig(args, "file_path", "path", "Path", "command", "pattern", "TargetFile", "AbsolutePath", "CommandLine")
         self.steps += 1
         self.step = ("%s %s" % (name, target if isinstance(target, str) else "")).strip()[:160]
 
@@ -117,5 +126,7 @@ class Reader:
         else:
             self.ok = _dig(event, "status") == "SUCCESS"
             self.final = _dig(event, "response")
+            for denial in _dig(event, "denied_actions") or []:
+                self.blocked.append(str(_dig(denial, "action") or "tool"))
         if not self.ok:
             self.error = str(_dig(event, "error", "errors", "result", "subtype", "status"))[:500]
