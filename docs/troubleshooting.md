@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start with `volley doctor --live`. It sends one tiny prompt to each agent.
+Start with `volley doctor`. It shows what is installed, signed in and connected. `volley doctor --live` also sends one tiny message to each agent.
 
 ## Antigravity shows no progress for several minutes
 
@@ -26,7 +26,7 @@ It was probably installed in a virtual environment that has been deleted or move
 
 ## "Not logged in"
 
-Run `claude` or `agy` once in a terminal and sign in. The desktop apps have their own sign-in, so being signed in there is not enough.
+Run `volley setup`. It checks both sign-ins and offers to open the missing one. By hand: `claude auth login` or `agy acp --login`. The desktop apps have their own sign-in, so being signed in there is not enough.
 
 ## A job is `lost`
 

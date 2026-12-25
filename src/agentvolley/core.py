@@ -345,6 +345,10 @@ def result(job_id):
         out["patch"] = str(folder / "changes.patch")
     if NEXT.get(out["status"]):
         out["next"] = NEXT[out["status"]]
+    if state.get("signed_out"):
+        out["next"] = ("Ask the user to sign in once by running `%s` in a terminal. Signing in to the desktop app is not "
+                       "enough. Never ask for a password or code yourself. Then reply to continue, or do the work yourself."
+                       % agents.login_command(out["to"]))
     return out
 
 

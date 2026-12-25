@@ -1,11 +1,15 @@
 """Stands in for agy or claude. Behaviour is chosen by words in the task."""
 import json
+import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 kind, args = sys.argv[1], sys.argv[2:]
+if args == ["auth", "status"]:
+    print(json.dumps({"loggedIn": "FAKE_SIGNED_OUT" not in os.environ}))
+    sys.exit(0)
 chat = args == ["acp"]
 prompt_id = None
 
@@ -21,10 +25,13 @@ def note(update):
 if chat:  # follow the Agent Client Protocol up to the prompt
     resumed = False
     while prompt_id is None:
-        ask = json.loads(sys.stdin.readline())
+        ask = json.loads(sys.stdin.readline() or sys.exit(0))
         reply = {}
         if ask["method"] == "initialize":
             reply = {"protocolVersion": 1, "agentCapabilities": {"loadSession": True, "sessionCapabilities": {"resume": {}}}}
+        elif ask["method"] == "session/new" and "FAKE_SIGNED_OUT" in os.environ:
+            send({"id": ask["id"], "error": {"code": -32000, "message": "Authentication required"}})
+            continue
         elif ask["method"] == "session/new":
             assert ask["params"]["mcpServers"] == []
             reply = {"sessionId": "a-1", "modes": {"currentModeId": "default", "availableModes": [
@@ -96,6 +103,9 @@ if "SLEEP" in task:
     Path("child.pid").write_text(str(child.pid))
     tool("Write", "slow.txt")
     time.sleep(120)
+if "FAKE_SIGNED_OUT" in os.environ:
+    emit({"type": "result", "subtype": "success", "is_error": True, "result": "Not logged in \u00b7 Please run /login"})
+    sys.exit(1)
 if "LIMIT" in task and not resumed:
     Path("app").mkdir(exist_ok=True)
     Path("app/page.txt").write_text("half")

@@ -87,6 +87,30 @@ class Case(unittest.TestCase):
         core.reply(job, "again")
         self.assertEqual(self.end(job)["summary"], "done")
 
+    def test_signed_out_agents_are_noticed(self):
+        for to in agents.AGENTS:
+            self.assertIs(cli.signed_in(to), True)
+        with mock.patch.dict(os.environ, {"FAKE_SIGNED_OUT": "1"}):
+            for to in agents.AGENTS:
+                with self.subTest(to=to):
+                    self.assertIs(cli.signed_in(to), False)
+                    out = self.end(self.go("Build", to))
+                    self.assertEqual(out["status"], "failed")
+                    self.assertIn("not signed in", out["problems"][0])
+                    self.assertIn(agents.login_command(to), out["next"])
+
+    def test_setup_offers_the_sign_in(self):
+        for answer, logins in (("n", 0), ("", 2)):
+            with mock.patch.object(cli, "signed_in", return_value=False), mock.patch("builtins.print"), \
+                    mock.patch("sys.stdin") as stdin, mock.patch("builtins.input", return_value=answer), \
+                    mock.patch.object(cli.subprocess, "call") as call:
+                stdin.isatty.return_value = True
+                self.assertFalse(cli.check_agents())
+                self.assertEqual(call.call_count, logins)
+        with mock.patch.object(cli.agents, "base_command", return_value=None), mock.patch("builtins.print") as shown:
+            self.assertFalse(cli.check_agents())
+        self.assertIn("install", str(shown.call_args_list))
+
     def test_doctor_live(self):
         self.assertEqual(cli.live_test("antigravity", agents.base_command("antigravity")), (True, "OK"))
 

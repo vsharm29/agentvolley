@@ -6,6 +6,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ### Added
 
+- `volley setup` checks that both agents are installed and signed in, and offers to open the sign-in.
 - Delegate tasks from Claude to Antigravity and from Antigravity to Claude.
 - Background jobs in separate Git worktrees, with status, wait, reply and cancel.
 - Verification: checks, allowed paths, blocked-action warnings and a limit on fix rounds.

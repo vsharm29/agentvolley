@@ -192,6 +192,9 @@ class Round:
         command = self.job.get("command")
         if command and reader.commands and command not in reader.commands:
             warnings.append("This Antigravity does not offer /%s, so it was probably ignored." % command)
+        if (code or not reader.ok) and (agents.signed_out(reader.error) or agents.signed_out(stderr[-3000:])):
+            return self.finish("failed", signed_out=True, files=files, problems=[
+                "%s is not signed in on the command line." % self.job["to"].capitalize()])
         if code or not reader.ok:
             return self.finish("failed", files=files, summary=summary, problems=[
                 p for p in ["Exit code %s" % code, reader.error, stderr[-800:]] if p])

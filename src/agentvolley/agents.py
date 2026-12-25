@@ -35,6 +35,24 @@ CONTINUE = "That was refused, as expected: commands and other tools that need ap
     + " Continue the task from .volley/task.md now and finish it, then write .volley/result.md."
 
 
+INSTALL = {
+    "antigravity": ("irm https://antigravity.google/cli/install.ps1 | iex" if os.name == "nt"
+                    else "curl -fsSL https://antigravity.google/cli/install.sh | bash"),
+    "claude": ("irm https://claude.ai/install.ps1 | iex" if os.name == "nt"
+               else "curl -fsSL https://claude.ai/install.sh | bash"),
+}
+LOGIN = {"antigravity": ["acp", "--login"], "claude": ["auth", "login"]}
+_SIGNED_OUT = re.compile(r"not logged in|please run /login|authentication required|not signed in|oauth token has expired", re.I)
+
+
+def login_command(agent):
+    return " ".join([_BINARY[agent]] + LOGIN[agent])
+
+
+def signed_out(text):
+    return bool(text and _SIGNED_OUT.search(text))
+
+
 def prompt(agent, command=None):
     text = PROMPT + (FILES_ONLY if agent == "antigravity" and not os.environ.get("VOLLEY_AGY_COMMANDS") else "")
     return "/%s %s" % (command, text) if command else text

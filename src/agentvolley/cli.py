@@ -100,7 +100,7 @@ VENV = """AgentVolley is installed in a virtual environment:
   %s
 Your apps would use that copy in every project, and stop working with it once this folder is deleted.
 Better: leave this environment, install it once for your computer, and run setup again:
-  pipx install git+https://github.com/vsharm29/agentvolley
+  pipx install git+https://github.com/vsharm29/agentvolley      (or pip install, outside the environment)
   volley setup
 """
 
@@ -173,9 +173,13 @@ def setup_all(auto=None):
         print("== %s" % app)
         failed += bool(setup(app))
     set_auto(found, auto)
-    print("\nDone. Quit and reopen these apps. Then just work as usual, or ask for it:\n"
-          "  Have Antigravity build a pricing page, and verify it.")
-    return failed
+    ready = check_agents()
+    if failed or not ready:
+        print("\nAlmost there. Fix the points above, then run `volley setup` again.")
+        return 1
+    print("\nDone. Quit and reopen Claude and Antigravity completely. Then open a project and ask, for example:\n"
+          "  Have Antigravity build a pricing page, and check it.")
+    return 0
 
 
 def setup(app, remove=False):
@@ -231,16 +235,21 @@ def setup_file(app, path, entry, remove):
     return 0
 
 
-def live_chat(base):
+def live_chat(base, ask="Reply with only OK", seconds=180):
+    """Talk to agy once. With ask=None it only opens a session, which costs nothing."""
     reader = agents.Reader("antigravity")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         proc = runner.spawn(base + ["acp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, cwd=folder)
-        timer = threading.Timer(180, runner.kill_tree, [proc])
+        timer = threading.Timer(seconds, runner.kill_tree, [proc])
         timer.start()
         try:
             client = acp.Client(proc, reader, lambda line: None)
-            client.prompt(client.open(folder), "Reply with only OK")
+            session = client.open(folder)
+            if ask:
+                client.prompt(session, ask)
+            else:
+                reader.ok = True
         except (acp.AcpError, OSError) as exc:
             reader.ok, reader.error = False, str(exc)
         finally:
@@ -264,6 +273,49 @@ def live_test(agent, base):
     return proc.returncode == 0, agents.answer(texts[0] or texts[1])[:300]
 
 
+def signed_in(agent):
+    """True, False, or None if it cannot be told. Uses no tokens and opens no browser."""
+    base = agents.base_command(agent)
+    try:
+        if agent == "claude":
+            proc = subprocess.run(base + ["auth", "status"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, timeout=60)
+            state = json.loads(proc.stdout.decode("utf-8", "replace")).get("loggedIn")
+            return state if isinstance(state, bool) else None
+        if not agents.uses_acp(agent):
+            return None
+        passed, error = live_chat(base, None, 90)
+        return True if passed else False if agents.signed_out(error) else None
+    except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired):
+        return None
+
+
+def check_agents():
+    """Is everything there that a first job needs? Offers to open the sign-in, which happens in the user's browser."""
+    print("\nChecking what you need")
+    ready = True
+    if not shutil.which("git"):
+        ready = False
+        print("  Git: missing. Get it from https://git-scm.com/downloads")
+    for agent in agents.AGENTS:
+        name = agent.capitalize()
+        if not agents.base_command(agent):
+            ready = False
+            print("  %s: the command line tool is missing (the desktop app alone is not enough). Install it with:\n"
+                  "    %s\n  then run `volley setup` again." % (name, agents.INSTALL[agent]))
+            continue
+        state = signed_in(agent)
+        if state is False:
+            print("  %s: not signed in" % name)
+            if sys.stdin.isatty() and confirm("  Open the %s sign-in now?" % name, False, default=True):
+                subprocess.call(agents.base_command(agent) + agents.LOGIN[agent])
+                state = signed_in(agent)
+        print("  %s: %s" % (name, {True: "ready", False: "NOT signed in. Run: " + agents.login_command(agent),
+                                   None: "found, but the sign-in could not be checked"}[state]))
+        ready = ready and state is not False
+    return ready
+
+
 def doctor(live):
     healthy = bool(shutil.which("git"))
     print("%-12s %s" % ("git", shutil.which("git") or "MISSING"))
@@ -271,6 +323,11 @@ def doctor(live):
         base = agents.base_command(agent)
         print("%-12s %s" % (agent, " ".join(base) if base else "MISSING"))
         healthy = healthy and bool(base)
+        if base:
+            state = signed_in(agent)
+            healthy = healthy and state is not False
+            print("%-12s %s" % ("", {True: "signed in", None: "sign-in unknown",
+                                     False: "NOT SIGNED IN, run: " + agents.login_command(agent)}[state]))
         if base and live:
             print("  live test: waiting for an answer...", flush=True)
             began = time.time()
@@ -279,7 +336,7 @@ def doctor(live):
             healthy = healthy and passed
     show_connections()
     if not live:
-        print("Run `volley doctor --live` to test sign-in. It sends one tiny prompt to each agent.")
+        print("Run `volley doctor --live` to send one tiny test message to each agent.")
     return 0 if healthy else 1
 
 
