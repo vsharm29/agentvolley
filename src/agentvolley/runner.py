@@ -9,7 +9,7 @@ import time
 import traceback
 from pathlib import Path
 
-from . import agents, core
+from . import acp, agents, core
 
 
 def kill_tree(proc):
@@ -28,7 +28,20 @@ def spawn(cmd, **kwargs):
         kwargs["creationflags"] = core.NO_WINDOW
     else:
         kwargs["start_new_session"] = True
-    return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, **kwargs)
+    kwargs.setdefault("stdin", subprocess.DEVNULL)
+    return subprocess.Popen(cmd, **kwargs)
+
+
+def hang_up(proc):
+    """End an agent that would otherwise wait for another message."""
+    try:
+        proc.stdin.close()
+    except OSError:
+        pass
+    try:
+        proc.wait(5)
+    except subprocess.TimeoutExpired:
+        kill_tree(proc)
 
 
 def read_note(tree, name, limit):
@@ -75,15 +88,29 @@ class Round:
         reader = agents.Reader(job["to"])
         seen = [time.time()]
         errors = self.folder / ("errors-%d.log" % number)
+        chat = agents.uses_acp(job["to"])
         with open(errors, "wb") as err:
-            proc = spawn(cmd, stdout=subprocess.PIPE, stderr=err, cwd=job["tree"], env=env)
+            proc = spawn(cmd, stdout=subprocess.PIPE, stderr=err, cwd=job["tree"], env=env,
+                         stdin=subprocess.PIPE if chat else subprocess.DEVNULL)
 
             def pump():
                 with open(self.folder / ("events-%d.jsonl" % number), "wb") as log:
-                    for line in proc.stdout:
+                    def record(line):
                         log.write(line)
                         log.flush()
                         seen[0] = time.time()
+
+                    if chat:
+                        try:
+                            client = acp.Client(proc, reader, record)
+                            session = client.open(job["tree"], self.state.get("session"), job["model"])
+                            client.prompt(session, agents.PROMPT)
+                        except (acp.AcpError, OSError, ValueError) as exc:
+                            reader.ok, reader.error = False, str(exc)
+                        hang_up(proc)
+                        return
+                    for line in proc.stdout:
+                        record(line)
                         reader.feed(line.decode("utf-8", "replace"))
 
             thread = threading.Thread(target=pump, daemon=True)
@@ -94,7 +121,9 @@ class Round:
             thread.join(10)
         self.state.update(step=reader.step, steps=reader.steps, last_output=seen[0],
                           session=reader.session or self.state.get("session"))
-        return proc.returncode, reader, errors.read_text(encoding="utf-8", errors="replace").strip()
+        # After a finished turn we close agy ourselves, so its exit code says nothing.
+        code = 0 if chat and reader.ok else proc.returncode
+        return code, reader, errors.read_text(encoding="utf-8", errors="replace").strip()
 
     def snapshot(self):
         """Save the patch before checks run, so build output never gets in."""

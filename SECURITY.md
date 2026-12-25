@@ -16,4 +16,4 @@ AgentVolley reduces mistakes. It is **not a sandbox**.
 | Untrusted repositories | Their files can contain instructions aimed at AI agents. Do not delegate work in a repository you do not trust. |
 | Logs | Tasks, agent output and patches are stored unencrypted in `~/.agentvolley/jobs`. They can contain anything the agent read. |
 
-AgentVolley uses `acceptEdits` / `accept-edits` mode and never passes the flags that skip all permission checks. For stronger isolation, run everything inside a container or virtual machine.
+When Antigravity asks for permission, AgentVolley allows only file work inside the job's worktree and refuses the rest. It uses `acceptEdits` / `accept-edits` mode and never passes the flags that skip all permission checks. For stronger isolation, run everything inside a container or virtual machine.

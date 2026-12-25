@@ -6,8 +6,53 @@ import time
 from pathlib import Path
 
 kind, args = sys.argv[1], sys.argv[2:]
+chat = args == ["acp"]
+prompt_id = None
+
+
+def send(message):
+    print(json.dumps(dict(message, jsonrpc="2.0")), flush=True)
+
+
+def note(update):
+    send({"method": "session/update", "params": {"sessionId": "a-1", "update": update}})
+
+
+if chat:  # follow the Agent Client Protocol up to the prompt
+    resumed = False
+    while prompt_id is None:
+        ask = json.loads(sys.stdin.readline())
+        reply = {}
+        if ask["method"] == "initialize":
+            reply = {"protocolVersion": 1, "agentCapabilities": {"loadSession": True, "sessionCapabilities": {"resume": {}}}}
+        elif ask["method"] == "session/new":
+            assert ask["params"]["mcpServers"] == []
+            reply = {"sessionId": "a-1", "modes": {"currentModeId": "default", "availableModes": [
+                {"id": "default", "name": "Default"}, {"id": "accept-edits", "name": "Accept edits"}]}}
+        elif ask["method"] == "session/resume":
+            assert ask["params"]["sessionId"] == "a-1"
+            resumed = True
+            note({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "OLD HISTORY"}})
+        elif ask["method"] == "session/prompt":
+            prompt_id = ask["id"]
+            if "only OK" in ask["params"]["prompt"][0]["text"]:
+                note({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "OK"}})
+                send({"id": prompt_id, "result": {"stopReason": "end_turn"}})
+                sys.exit(0)
+            break
+        send({"id": ask["id"], "result": reply})
+
+
+def permission(kind_, title, path=None):
+    send({"id": "p-1", "method": "session/request_permission", "params": {"sessionId": "a-1", "toolCall": {
+        "toolCallId": "t", "kind": kind_, "title": title, "locations": [{"path": path}] if path else []},
+        "options": [{"optionId": "yes", "kind": "allow_once"}, {"optionId": "no", "kind": "reject_once"}]}})
+    return json.loads(sys.stdin.readline())["result"]["outcome"].get("optionId") == "yes"
+
+
 task = Path(".volley/task.md").read_text(encoding="utf-8")
-resumed = "--conversation" in args or "--resume" in args
+if not chat:
+    resumed = "--conversation" in args or "--resume" in args
 
 
 def emit(event):
@@ -15,7 +60,9 @@ def emit(event):
 
 
 def tool(name, path, error=None):
-    if kind == "claude":
+    if chat:
+        note({"sessionUpdate": "tool_call", "toolCallId": path, "title": name, "kind": "edit", "locations": [{"path": path}]})
+    elif kind == "claude":
         emit({"type": "assistant", "session_id": "s-1", "message": {"content": [
             {"type": "tool_use", "name": name, "input": {"file_path": path}}]}})
     else:
@@ -27,7 +74,12 @@ def tool(name, path, error=None):
 
 
 def done(ok=True):
-    if kind == "claude":
+    if chat:
+        note({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "done"}})
+        send({"id": prompt_id, "result": {"stopReason": "end_turn"}} if ok else
+             {"id": prompt_id, "error": {"code": -32000, "message": "quota"}})
+        sys.stdin.read()  # like the real one, wait until the client hangs up
+    elif kind == "claude":
         emit({"type": "result", "subtype": "success", "is_error": not ok, "result": "done", "session_id": "s-1"})
     else:
         denied = [{"action": "command", "display_name": "Bash"}] if "DENIED" in task else []
@@ -35,7 +87,8 @@ def done(ok=True):
               "response": "" if denied else "done", "error": None if ok else "quota", "denied_actions": denied}})
 
 
-emit({"event": "init", "conversation_id": "c-1", "init": {}} if kind == "agy" else {"type": "system", "subtype": "init", "session_id": "s-1"})
+if not chat:
+    emit({"event": "init", "conversation_id": "c-1", "init": {}} if kind == "agy" else {"type": "system", "subtype": "init", "session_id": "s-1"})
 if "SLEEP" in task:
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
     Path("child.pid").write_text(str(child.pid))
@@ -52,7 +105,12 @@ if "ASK" in task and not resumed:
 if "NOTHING" in task or "DENIED" in task:
     done()
     sys.exit(0)
-if "BLOCKED" in task:
+if "RULES" in task:
+    outside = str(Path.cwd().parent / "other.txt")
+    answers = [permission("edit", "Edit", str(Path.cwd() / "app" / "x")), permission("execute", "npm test"),
+               permission("edit", "Edit outside", outside), permission("edit", "Edit git", str(Path.cwd() / ".git"))]
+    assert answers == [True, False, False, False], answers
+if "BLOCKED" in task and not chat:
     tool("run_command", "npm test", "permission denied by policy")
     print("notice: run_command was denied", file=sys.stderr)
 Path("app").mkdir(exist_ok=True)

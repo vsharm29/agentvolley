@@ -21,11 +21,10 @@ You need Python 3.10+, Git, and the [`claude`](https://code.claude.com/docs) and
 
 ```bash
 pip install git+https://github.com/vsharm29/agentvolley
-volley doctor --live
-volley setup claude-code      # and/or: claude-desktop, antigravity
+volley setup
 ```
 
-Restart the app, open a Git project and ask:
+`volley setup` connects every Claude and Antigravity app it finds. Quit and reopen them. That is the last command you need: from now on you just ask, in any Git project:
 
 > Use AgentVolley to have Antigravity add a dark mode toggle. Only `src/ui` may change. Check it with `npm ci && npm test`.
 
@@ -73,8 +72,11 @@ Accepted work is **staged, never committed**. Your checkout is not touched befor
 
 ## Commands
 
+The agents do all of this for you. The commands are for looking under the hood.
+
 | Command | Purpose |
 |---|---|
+| `volley setup` / `volley doctor --live` | Connect the apps, or test both agents |
 | `volley start <agent> "<goal>" --allow PATH --check CMD` | Give a task to `antigravity` or `claude` |
 | `volley status [job]` / `volley list` | See progress |
 | `volley wait [job]` | Block until the job ends, then print the outcome |

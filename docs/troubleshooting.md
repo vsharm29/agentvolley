@@ -4,17 +4,13 @@ Start with `volley doctor --live`. It sends one tiny prompt to each agent.
 
 ## Antigravity shows no progress for several minutes
 
-`agy` can wait up to 5 minutes at startup for an MCP server that does not answer, before it does any work. This is a [known `agy` problem](https://github.com/google-antigravity/antigravity-cli/issues/2614), and it affects servers marked as disabled too. The job continues afterwards.
+AgentVolley talks to Antigravity through `agy acp`, which starts working while your MCP servers are still loading. If you set `VOLLEY_AGY_PRINT=1`, it uses `agy -p` instead. That waits for every MCP server first, up to 5 minutes for one that does not answer ([known `agy` problem](https://github.com/google-antigravity/antigravity-cli/issues/2614)).
 
-To avoid the wait:
+If a job is still slow without that setting, please open an issue and include your `agy --version`.
 
-1. Run `agy mcp list` and look for servers you no longer use or that do not connect.
-2. Back up `~/.gemini/config/mcp_config.json`.
-3. Remove each of those servers with `agy mcp remove <name>`.
+## "Blocked actions"
 
-## "Blocked actions: command"
-
-Antigravity tried to run a shell command that is not approved in its settings. This ends its run, even though it reports success. AgentVolley tells it not to do that and runs your checks itself.
+Antigravity asked to do something that is not approved, and AgentVolley refused. It only allows file work inside the job's own worktree. Shell commands are refused, and your checks are run by AgentVolley itself.
 
 If a task really needs commands, approve specific ones under `permissions.allow` in `~/.gemini/antigravity-cli/settings.json`, then set `VOLLEY_AGY_COMMANDS=1`. Avoid approving everything.
 

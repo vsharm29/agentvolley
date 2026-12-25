@@ -11,9 +11,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 - Verification: checks, allowed paths, blocked-action warnings and a limit on fix rounds.
 - MCP server and `volley` command line, without runtime dependencies.
 - `volley setup` for Claude Code, Claude Desktop and Antigravity, and `volley doctor`.
+- `volley setup` without a name connects every app it finds, including the packaged Claude Desktop on Windows.
 - `volley wait`, `status` and `result` use the newest job when none is named.
 
 ### Fixed
 
+- Antigravity starts at once instead of waiting minutes for MCP servers. AgentVolley now uses `agy acp`.
 - Antigravity is told not to run commands that are not approved. Trying one ended the run without any work done.
-- `volley doctor --live` shows the real error message, and waits long enough for a slow `agy` start.
+- `volley doctor --live` shows the real error message.

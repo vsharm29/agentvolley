@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+from pathlib import Path
 
 AGENTS = ("antigravity", "claude")
 # One fixed line with no shell metacharacters. The real task is in a file, so
@@ -18,7 +19,15 @@ def base_command(agent):
     if override:
         return json.loads(override) if override.lstrip().startswith("[") else [override]
     found = shutil.which(_BINARY[agent])
+    if not found:  # desktop apps may start us with a shorter PATH than your terminal has
+        name = _BINARY[agent] + (".exe" if os.name == "nt" else "")
+        folders = [Path.home() / ".local" / "bin", Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "agy" / "bin"]
+        found = next((str(f / name) for f in folders if (f / name).is_file()), None)
     return [found] if found else None
+
+
+def uses_acp(agent):
+    return agent == "antigravity" and os.environ.get("VOLLEY_AGY_PRINT") != "1"
 
 
 def build_command(agent, timeout_minutes, session=None, model=None):
@@ -29,6 +38,8 @@ def build_command(agent, timeout_minutes, session=None, model=None):
         raise ValueError("invalid model name")
     if session and not re.fullmatch(r"[A-Za-z0-9._:-]+", session):
         raise ValueError("invalid session id")
+    if uses_acp(agent):
+        return base + ["acp"]
     if agent == "antigravity":
         cmd = base + ["--output-format", "stream-json", "--mode", "accept-edits",
                       "--print-timeout", "%dm" % timeout_minutes]
@@ -101,18 +112,18 @@ class Reader:
             self._result(event)
         elif self.agent == "claude":
             for block in _claude_tools(event):
-                self._tool(block.get("name"), block.get("input"))
+                self.saw_tool(block.get("name"), block.get("input"))
         else:
             tool = _dig(event, "tool_info")
             if isinstance(tool, dict):
                 state = _dig(event, "state")
                 if state not in ("DONE", "ERROR"):
-                    self._tool(tool.get("name"), tool.get("parameters"))
+                    self.saw_tool(tool.get("name"), tool.get("parameters"))
                 error = tool.get("error")
                 if error and re.search(r"denied|permission|approv", json.dumps(error), re.I):
                     self.blocked.append(str(tool.get("name")))
 
-    def _tool(self, name, args):
+    def saw_tool(self, name, args):
         target = _dig(args, "file_path", "path", "Path", "command", "pattern", "TargetFile", "AbsolutePath", "CommandLine")
         self.steps += 1
         self.step = ("%s %s" % (name, target if isinstance(target, str) else "")).strip()[:160]

@@ -84,9 +84,9 @@ TASK = """# Task from {sender}
 """
 
 
-# agy ends the whole run, and calls it a success, when a command is not pre-approved.
-NO_COMMANDS = """- Do not run shell commands, not even to list files. They are not approved here, and
-  trying one ends your run. Use your file tools to find, read, create and edit files.
+# `agy -p` ends the whole run, and calls it a success, when a command is not pre-approved.
+NO_COMMANDS = """- Do not run shell commands, not even to list files. They are not approved here and
+  can end your run. Use your file tools to find, read, create and edit files.
 """
 
 
@@ -165,8 +165,7 @@ def _launch(folder, tree, task):
                          stdout=log, stderr=log, cwd=str(folder), env=env, close_fds=True, **kwargs)
 
 
-SLOW_START = ("agy is slow to start, often because it waits up to 5 minutes for an MCP server that does not answer. "
-              "The job continues after that. See docs/troubleshooting.md.")
+SLOW_START = "Antigravity has not started working yet. See docs/troubleshooting.md if this lasts longer than two minutes."
 
 
 def latest_job():
@@ -188,7 +187,7 @@ def status(job_id):
     if state["status"] in ACTIVE:
         out.update(current_step=state.get("step"), steps=state.get("steps", 0),
                    seconds_since_output=round(time.time() - state.get("last_output", time.time())))
-        if job["to"] == "antigravity" and not out["steps"] and out["seconds_since_output"] > 60:
+        if job["to"] == "antigravity" and not out["steps"] and out["minutes"] > 1:
             out["hint"] = SLOW_START
     if state.get("question"):
         out["question"] = state["question"]

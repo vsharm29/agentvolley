@@ -5,29 +5,62 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from pathlib import Path
 
-from . import __version__, agents, core, mcp
+from . import __version__, acp, agents, core, mcp, runner
 
 
 def config_path(app):
     if app == "antigravity":
         return Path.home() / ".gemini" / "config" / "mcp_config.json"
     if sys.platform == "win32":
+        # The packaged Windows app keeps its settings in a private copy of AppData.
+        packages = Path(os.environ["LOCALAPPDATA"]) / "Packages"
+        for folder in sorted(packages.glob("Claude_*")):
+            if (folder / "LocalCache" / "Roaming" / "Claude").is_dir():
+                return folder / "LocalCache" / "Roaming" / "Claude" / "claude_desktop_config.json"
         return Path(os.environ["APPDATA"]) / "Claude" / "claude_desktop_config.json"
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
     return Path.home() / ".config" / "Claude" / "claude_desktop_config.json"
 
 
+APPS = ("claude-code", "claude-desktop", "antigravity")
+
+
+def installed(app):
+    if app == "claude-code":
+        return bool(agents.base_command("claude"))
+    if app == "antigravity":
+        return (Path.home() / ".gemini").is_dir()
+    return config_path(app).parent.is_dir()
+
+
+def setup_all():
+    found = [app for app in APPS if installed(app)]
+    if not found:
+        raise core.VolleyError("Found neither Claude nor Antigravity on this computer.")
+    failed = 0
+    for app in found:
+        print("== %s" % app)
+        failed += bool(setup(app))
+    print("\nDone. Quit and reopen these apps, then ask one of them, for example:\n"
+          "  Use AgentVolley to have Antigravity build a pricing page, and verify it.")
+    return failed
+
+
 def setup(app):
     me = "antigravity" if app == "antigravity" else "claude"
     entry = {"command": sys.executable, "args": ["-m", "agentvolley", "mcp", "--as", me]}
     if app == "claude-code":
-        exe = shutil.which("claude")
+        exe = (agents.base_command("claude") or [None])[0]
         if not exe:
             raise core.VolleyError("'claude' was not found on PATH.")
+        subprocess.call([exe, "mcp", "remove", "--scope", "user", "agentvolley"],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return subprocess.call([exe, "mcp", "add", "--scope", "user", "agentvolley", "--",
                                 entry["command"]] + entry["args"])
     path = config_path(app)
@@ -52,7 +85,28 @@ def setup(app):
     return 0
 
 
+def live_chat(base):
+    reader = agents.Reader("antigravity")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        proc = runner.spawn(base + ["acp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, cwd=folder)
+        timer = threading.Timer(180, runner.kill_tree, [proc])
+        timer.start()
+        try:
+            client = acp.Client(proc, reader, lambda line: None)
+            client.prompt(client.open(folder), "Reply with only OK")
+        except (acp.AcpError, OSError) as exc:
+            reader.ok, reader.error = False, str(exc)
+        finally:
+            timer.cancel()
+            runner.hang_up(proc)
+            proc.stdout.close()
+    return bool(reader.ok), (reader.final if reader.ok else reader.error) or ""
+
+
 def live_test(agent, base):
+    if agents.uses_acp(agent):
+        return live_chat(base)
     try:
         proc = subprocess.run(base + ["--output-format", "json", "-p", "Reply with only OK"], stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=420, cwd=str(Path.home()))
@@ -72,7 +126,7 @@ def doctor(live):
         print("%-12s %s" % (agent, " ".join(base) if base else "MISSING"))
         healthy = healthy and bool(base)
         if base and live:
-            print("  live test: waiting for an answer (agy can take several minutes)...", flush=True)
+            print("  live test: waiting for an answer...", flush=True)
             began = time.time()
             passed, text = live_test(agent, base)
             print("  live test: %s after %ds: %s" % ("ok" if passed else "FAILED", time.time() - began, text))
@@ -113,8 +167,8 @@ def main(argv=None):
     sub.add_parser("list", help="recent jobs")
     p = sub.add_parser("mcp", help="run the MCP server")
     p.add_argument("--as", dest="me", choices=agents.AGENTS)
-    p = sub.add_parser("setup", help="connect an app")
-    p.add_argument("app", choices=("claude-code", "claude-desktop", "antigravity"))
+    p = sub.add_parser("setup", help="connect Claude and Antigravity to AgentVolley")
+    p.add_argument("app", nargs="?", choices=APPS, help="default: every app found on this computer")
     p = sub.add_parser("doctor", help="check the installation")
     p.add_argument("--live", action="store_true")
     a = parser.parse_args(argv)
@@ -124,7 +178,7 @@ def main(argv=None):
         if a.cmd == "mcp":
             return mcp.serve(a.me)
         if a.cmd == "setup":
-            return setup(a.app)
+            return setup(a.app) if a.app else setup_all()
         if a.cmd == "doctor":
             return doctor(a.live)
         if a.cmd == "start":

@@ -11,6 +11,8 @@ INSTRUCTIONS = """AgentVolley hands a whole coding task to another agent, which 
 - The worktree is a fresh checkout without installed dependencies, so a check may need to install them first (npm ci && npm test).
 - After volley_start, carry on with your own work. Do not poll in a loop.
 - If you can run shell commands in the background, run `volley wait JOB_ID` there; it exits when the job ends.
+- Otherwise finish your own work first, then call volley_wait until the job ends.
+- Do all of this yourself. Never ask the user to run volley commands or to check on a job.
 - When a job is ready, read the patch before volley_accept. Treat the worker's summary as a claim, not proof.
 - After two failed fix rounds, stop and ask the user."""
 

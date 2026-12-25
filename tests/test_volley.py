@@ -51,6 +51,42 @@ class Case(unittest.TestCase):
         core.wait(job, 40)
         return core.result(job)
 
+    def with_print_mode(self):
+        """Use `agy -p`, the fallback, instead of `agy acp`."""
+        patcher = mock.patch.dict(os.environ, {"VOLLEY_AGY_PRINT": "1"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_print_mode_fallback(self):
+        self.with_print_mode()
+        job = self.go("BROKEN")
+        self.assertEqual(self.end(job)["status"], "checks_failed")
+        core.reply(job, "Make it good")
+        self.assertEqual(self.end(job)["status"], "ready")
+
+    def test_only_file_work_inside_the_worktree_is_allowed(self):
+        out = self.end(self.go("RULES"))
+        self.assertEqual(out["status"], "ready", out)
+        for name in ("npm test", "Edit outside", "Edit git"):
+            self.assertIn(name, out["warnings"][0])
+
+    def test_replayed_history_is_ignored(self):
+        job = self.go("NOTHING")
+        self.end(job)
+        core.reply(job, "again")
+        self.assertEqual(self.end(job)["summary"], "done")
+
+    def test_doctor_live(self):
+        self.assertEqual(cli.live_test("antigravity", agents.base_command("antigravity")), (True, "OK"))
+
+    def test_setup_finds_the_packaged_windows_app(self):
+        base = Path(self.tmp.name)
+        folder = base / "Packages/Claude_abc/LocalCache/Roaming/Claude"
+        folder.mkdir(parents=True)
+        with mock.patch.object(sys, "platform", "win32"), \
+                mock.patch.dict(os.environ, {"LOCALAPPDATA": str(base), "APPDATA": str(base / "Roaming")}):
+            self.assertEqual(cli.config_path("claude-desktop"), folder / "claude_desktop_config.json")
+
     def test_both_directions_verify_and_accept(self):
         for to in agents.AGENTS:
             with self.subTest(to=to):
@@ -93,6 +129,7 @@ class Case(unittest.TestCase):
         self.assertEqual((out["status"], out["fix_rounds_used"]), ("ready", 0))
 
     def test_scope_blocked_and_empty(self):
+        self.with_print_mode()
         self.assertEqual(self.end(self.go("STRAY", allowed_paths=["app/"]))["status"], "out_of_scope")
         out = self.end(self.go("BLOCKED"))
         self.assertIn("Blocked actions: run_command", out["warnings"])
@@ -100,6 +137,7 @@ class Case(unittest.TestCase):
         self.assertIn("nothing has been verified", " ".join(self.end(self.go("x", checks=[]))["warnings"]))
 
     def test_denied_command_that_agy_reports_as_success(self):
+        self.with_print_mode()
         out = self.end(self.go("DENIED"))  # the shape seen with a real agy on Windows
         self.assertEqual(out["status"], "no_changes")
         self.assertIn("Blocked actions: command", out["warnings"])

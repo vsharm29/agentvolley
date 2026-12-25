@@ -10,6 +10,7 @@ All are optional environment variables.
 | `VOLLEY_MAX_JOBS` | `4` | Jobs that may run at the same time |
 | `VOLLEY_AGY_CMD` | `agy` on PATH | Path to the command, or a JSON list of arguments |
 | `VOLLEY_CLAUDE_CMD` | `claude` on PATH | Same, for Claude |
+| `VOLLEY_AGY_PRINT` | not set | Set to `1` to use `agy -p` instead of `agy acp`, for example with `agy` versions before 1.5 |
 | `VOLLEY_AGY_COMMANDS` | not set | Set to `1` if you pre-approved commands in the `agy` settings. Otherwise Antigravity is told not to run any |
 
 ## Files
@@ -45,7 +46,8 @@ Job folders are kept after a job ends. Delete old ones whenever you like.
 
 | App | Config file |
 |---|---|
-| Claude Desktop, Windows | `%APPDATA%\Claude\claude_desktop_config.json` |
+| Claude Desktop, Windows (packaged app) | `%LOCALAPPDATA%\Packages\Claude_...\LocalCache\Roaming\Claude\claude_desktop_config.json` |
+| Claude Desktop, Windows (other) | `%APPDATA%\Claude\claude_desktop_config.json` |
 | Claude Desktop, macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` |
 | Antigravity app and CLI | `~/.gemini/config/mcp_config.json` |
 
