@@ -10,6 +10,7 @@ All are optional environment variables.
 | `VOLLEY_MAX_JOBS` | `4` | Jobs that may run at the same time |
 | `VOLLEY_AGY_CMD` | `agy` on PATH | Path to the command, or a JSON list of arguments |
 | `VOLLEY_CLAUDE_CMD` | `claude` on PATH | Same, for Claude |
+| `VOLLEY_CLAUDE_MCP` | not set | Set to `1` to give a Claude worker your MCP servers and connectors. By default it gets none, which saves tokens and keeps mail and other accounts out of reach |
 | `VOLLEY_AGY_PRINT` | not set | Set to `1` to use `agy -p` instead of `agy acp`, for example with `agy` versions before 1.5 |
 | `VOLLEY_AGY_COMMANDS` | not set | Set to `1` if you pre-approved commands in the `agy` settings. Otherwise Antigravity is told not to run any |
 

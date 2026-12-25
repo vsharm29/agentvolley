@@ -54,6 +54,8 @@ def build_command(agent, timeout_minutes, session=None, model=None, command=None
             cmd += ["--conversation", session]
     else:
         cmd = base + ["--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits"]
+        if os.environ.get("VOLLEY_CLAUDE_MCP") != "1":
+            cmd.append("--strict-mcp-config")  # a job needs no mail or other connectors, and they cost tokens
         if session:
             cmd += ["--resume", session]
     if model:

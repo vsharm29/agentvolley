@@ -106,7 +106,8 @@ The change is in `.volley/changes.diff`. The files around you already contain it
 - Do not change, create or delete project files.
 - Do not hand this task to another agent.
 {commands}- Report real problems only: bugs, missed requirements, security, data loss. Name the file
-  and line, and say how it fails. Leave out matters of taste.
+  and line, and say how it fails. Take line numbers from the project file itself, never from
+  `changes.diff`, where they are different. Leave out matters of taste.
 - If you are answered and still disagree, say why with evidence. If you were wrong, say so.
 - If you are missing a decision only the sender can make, write the question to
   `.volley/question.md` and stop.

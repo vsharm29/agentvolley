@@ -25,6 +25,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ### Fixed
 
+- Reviews quote line numbers of the real file, not of the diff.
+- A Claude worker no longer loads all your connectors.
 - Antigravity starts at once instead of waiting minutes for MCP servers. AgentVolley now uses `agy acp`.
 - Antigravity is told not to run commands that are not approved. Trying one ended the run without any work done.
 - `volley doctor --live` shows the real error message.

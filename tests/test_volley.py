@@ -189,6 +189,11 @@ class Case(unittest.TestCase):
         self.assertEqual((out["status"], out["fix_rounds_used"]), ("ready", 0))
         self.assertIsNone(limits.blocked_until("antigravity"))  # success clears the memory of the limit
 
+    def test_claude_worker_gets_no_connectors(self):
+        self.assertIn("--strict-mcp-config", agents.build_command("claude", 5))
+        with mock.patch.dict(os.environ, {"VOLLEY_CLAUDE_MCP": "1"}):
+            self.assertNotIn("--strict-mcp-config", agents.build_command("claude", 5))
+
     def test_limit_wording(self):
         self.assertEqual(limits.reset_in("Resets in 1d2h3m4s."), 93784)
         for text in ("I built the page. It shows when a quota is reached.", "Quota reached is now a status in app.py.", "", None):
