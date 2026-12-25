@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-25
+
+First release.
+
 ### Added
 
 - `volley setup` checks that both agents are installed and signed in, and offers to open the sign-in.
@@ -35,3 +39,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 - Antigravity starts at once instead of waiting minutes for MCP servers. AgentVolley now uses `agy acp`.
 - Antigravity is told not to run commands that are not approved. Trying one ended the run without any work done.
 - `volley doctor --live` shows the real error message.
+
+[Unreleased]: https://github.com/vsharm29/agentvolley/compare/v0.1.0...main
+[0.1.0]: https://github.com/vsharm29/agentvolley/releases/tag/v0.1.0

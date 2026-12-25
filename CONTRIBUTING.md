@@ -34,8 +34,14 @@ The tests use a stand-in agent, so they need no accounts and cost nothing.
 
 ## Releases (maintainers)
 
-1. In a pull request, update the version in `pyproject.toml` and `src/agentvolley/__init__.py`, and date the changelog entry.
-2. After merging, tag `main`: `git tag v0.1.0 && git push origin v0.1.0`.
-3. The release workflow tests, builds and publishes to PyPI. This needs a PyPI trusted publisher for the `pypi` environment, set up once.
+| Change | Next version after 0.1.0 |
+|---|---|
+| A fix or a small change | `0.1.1` |
+| A new feature, or something that works differently | `0.2.0` |
+| A test version, only installed by people who ask for it | `0.2.0a1`, then `0.2.0a2` |
 
-Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may break things.
+1. Change the version in `src/agentvolley/__init__.py`. It is the only place.
+2. In `CHANGELOG.md`, move the entries from *Unreleased* to the new version, with the date.
+3. When the tests on `main` have passed, tag it: `git tag v0.1.1 && git push origin v0.1.1`.
+
+The release workflow then tests, builds and publishes to PyPI. A version can never be used twice, even after deleting it. Changes to documentation alone do not need a release.

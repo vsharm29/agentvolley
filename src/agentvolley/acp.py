@@ -8,6 +8,8 @@ import os
 import re
 from pathlib import Path
 
+from . import __version__
+
 FILE_ACTIONS = ("read", "search", "edit", "delete", "move")
 
 
@@ -101,7 +103,7 @@ class Client:
     def open(self, cwd, session=None, model=None):
         self.cwd = str(cwd)
         started = self.call("initialize", protocolVersion=1,
-                            clientInfo={"name": "agentvolley", "version": "0.1.0"},
+                            clientInfo={"name": "agentvolley", "version": __version__},
                             clientCapabilities={"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False})
         if session:
             able = started.get("agentCapabilities") or {}

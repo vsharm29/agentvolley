@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentvolley"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Claude and Antigravity hand each other coding tasks, and nothing lands until it is verified."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -19,6 +19,9 @@ dependencies = []
 
 [project.scripts]
 volley = "agentvolley.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "agentvolley.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
