@@ -14,10 +14,6 @@
   Ask one. It gives part of the work to the other, checks it, and hands you the result.
 </p>
 
-<p align="center">
-  <img src="docs/images/demo.gif" alt="A request is typed in Claude. Claude and Antigravity split it, Claude sends back six faults, and the finished solar system runs." width="100%">
-</p>
-
 ## Prerequisites
 
 - [Python](https://www.python.org/downloads/) 3.10 or newer
@@ -60,9 +56,9 @@ Open a project that uses Git, and send this prompt to Claude:
 Build an interactive 3D solar system that shows where the planets really are on any date. Add tests.
 ```
 
-**Result** ([open the live demo](https://vsharm29.github.io/agentvolley/examples/solar-system/)):
+<a href="https://vsharm29.github.io/agentvolley/examples/solar-system/"><img src="docs/images/demo.gif" alt="A request is typed in Claude. Claude and Antigravity split it, Claude sends back six faults, and the finished solar system runs." width="100%"></a>
 
-<a href="https://vsharm29.github.io/agentvolley/examples/solar-system/"><img src="docs/images/solar-system.jpg" alt="A 3D solar system with all eight planets, their orbits, a timeline, and a card with facts about Saturn" width="100%"></a>
+**[Open the live demo](https://vsharm29.github.io/agentvolley/examples/solar-system/)**
 
 | Claude | Antigravity |
 |---|---|
