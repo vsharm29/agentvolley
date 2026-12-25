@@ -7,7 +7,7 @@ from . import __version__, core, rules
 PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 INSTRUCTIONS = """AgentVolley hands a whole coding task to another agent, which works in the background in its own git worktree.
 - Delegate when the user asks for it, or when part of a larger task is self-contained (UI, tests, boilerplate, bulk edits).
-- Do small tasks yourself. Keep architecture, security and risky business logic yourself.
+- Do a task yourself if explaining it would take about as long as doing it. Keep architecture, security and risky business logic yourself.
 - Rules about delegation in the project (AGENTS.md, CLAUDE.md, GEMINI.md) come before these.
 - When the user states a lasting wish about delegation ("never give the order code to Antigravity"), follow it and ask
   once: "Should I remember this for this project?" After a yes, call volley_remember. Never call it without that yes.
@@ -15,16 +15,18 @@ INSTRUCTIONS = """AgentVolley hands a whole coding task to another agent, which 
 - Always pass allowed_paths and checks. The checks are run by AgentVolley, not by the worker.
 - The worktree is a fresh checkout without installed dependencies, so a check may need to install them first (npm ci && npm test).
 - After volley_start, carry on with your own work. Do not poll in a loop.
-- If you can run shell commands in the background, run `volley wait JOB_ID` there; it exits when the job ends.
+- If your app wakes you when a background shell command ends, run `volley wait JOB_ID` that way. You may then end your reply.
 - Otherwise nothing can wake you once your reply ends. Finish your own work, then keep calling volley_wait and end
   your reply only when every job you started is settled. If you must stop earlier, say so and name the open job.
 - When the user writes again and a job was left open, look at it first.
 - You are the lead. Work in the project folder itself; only the other agent gets a separate copy. Give it files or
   parts you will not edit yourself, and agree on names and data formats in `goal`.
 - volley_accept combines both sets of changes without a commit, branch or pull request. Then run the checks again.
+  It also deletes the worker's copy, so compare or copy anything you need from there first.
 - Watch `health`. "quiet" means look again later. "stuck" means cancel, then retry once or do the work yourself.
 - Do all of this yourself. Never ask the user to run volley commands or to check on a job.
 - When a job is ready, read the patch before volley_accept. Treat the worker's summary as a claim, not proof.
+  Read all of it, or tell the user which parts you did not read. Checks that only search for words prove little, so run the work too.
 - If the other agent disagrees, weigh its evidence. Change your mind if it is right, and reply with evidence if it is not.
 - When a job becomes needs_human, you two could not agree. Stop, show the user both sides fairly, and let them decide.
   Never invent the user's decision."""
@@ -39,6 +41,7 @@ def _tool(name, description, properties, required, read_only=False):
 def tools(me):
     other = {"claude": "antigravity", "antigravity": "claude"}.get(me)
     name = (other or "another agent").capitalize()
+    limits = " Antigravity cannot run commands or a browser there, so test its work yourself." if other != "claude" else ""
     job = {"job_id": {"type": "string"}}
     texts = {"type": "array", "items": {"type": "string"}}
     return [
@@ -46,7 +49,8 @@ def tools(me):
               "the user mentions %s, delegating or a second agent, and also unprompted when a larger task has a self-contained "
               "part (a page, tests, boilerplate, bulk edits) that can run while you do the rest. Not for small tasks. Project "
               "rules in AGENTS.md or CLAUDE.md come first. Tell the user when you delegate. Returns a job id at once; "
-              "follow it with volley_wait and do not end your reply while it is open." % (name, name), {
+              "then run `volley wait JOB_ID` as a background shell command if your app wakes you when one ends. If not, "
+              "keep calling volley_wait and do not end your reply while the job is open.%s" % (name, name, limits), {
             "repo": {"type": "string", "description": "Absolute path of the git repository"},
             "goal": {"type": "string", "description": "Everything the worker needs to know. It cannot see this chat."},
             "to": {"type": "string", "enum": ["antigravity", "claude"],
