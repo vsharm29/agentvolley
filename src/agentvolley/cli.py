@@ -10,7 +10,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import __version__, acp, agents, core, mcp, runner
+from . import __version__, acp, agents, core, mcp, rules, runner
 
 
 def config_path(app):
@@ -40,7 +40,51 @@ def installed(app):
     return config_path(app).parent.is_dir()
 
 
-def setup_all():
+QUESTION = """
+Let Claude and Antigravity delegate to each other on their own when it helps?
+This adds a short, marked section to your personal instruction files:
+%s
+You can undo it with `volley setup --no-auto`. [Y/n] """
+
+
+def set_auto(apps, auto):
+    """auto: True, False, or None to ask."""
+    apps = [a for a in apps if a in ("claude-code", "antigravity")]
+    if not apps:
+        return
+    if auto is None:
+        if any(rules.has_personal(a) for a in apps):
+            auto = True  # they said yes before, so just bring the text up to date
+        elif not sys.stdin.isatty():
+            print("\nTo let the agents delegate on their own, run: volley setup --auto")
+            return
+        else:
+            answer = input(QUESTION % "\n".join("  %s" % rules.personal_file(a) for a in apps)).strip().lower()
+            if answer not in ("", "y", "yes"):
+                print("Fine. They will delegate mainly when you ask.")
+                return
+            auto = True
+    for app in apps:
+        try:
+            path = rules.set_personal(app, auto)
+        except core.VolleyError as exc:
+            print(exc)
+            continue
+        if path:
+            print("%s %s" % ("Updated" if auto else "Removed our section from", path))
+
+
+def remove_all():
+    for app in APPS:
+        if installed(app):
+            print("== %s" % app)
+            setup(app, remove=True)
+    set_auto(APPS, False)
+    print("\nDone. Quit and reopen the apps. To remove the program too: pip uninstall agentvolley")
+    return 0
+
+
+def setup_all(auto=None):
     found = [app for app in APPS if installed(app)]
     if not found:
         raise core.VolleyError("Found neither Claude nor Antigravity on this computer.")
@@ -48,12 +92,13 @@ def setup_all():
     for app in found:
         print("== %s" % app)
         failed += bool(setup(app))
-    print("\nDone. Quit and reopen these apps, then ask one of them, for example:\n"
-          "  Use AgentVolley to have Antigravity build a pricing page, and verify it.")
+    set_auto(found, auto)
+    print("\nDone. Quit and reopen these apps. Then just work as usual, or ask for it:\n"
+          "  Have Antigravity build a pricing page, and verify it.")
     return failed
 
 
-def setup(app):
+def setup(app, remove=False):
     me = "antigravity" if app == "antigravity" else "claude"
     entry = {"command": sys.executable, "args": ["-m", "agentvolley", "mcp", "--as", me]}
     if app == "claude-code":
@@ -62,10 +107,15 @@ def setup(app):
             raise core.VolleyError("'claude' was not found on PATH.")
         subprocess.call([exe, "mcp", "remove", "--scope", "user", "agentvolley"],
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if remove:
+            print("Removed.")
+            return 0
         return subprocess.call([exe, "mcp", "add", "--scope", "user", "agentvolley", "--",
                                 entry["command"]] + entry["args"])
     path = config_path(app)
     data = {}
+    if remove and not path.exists():
+        return 0
     if app == "claude-desktop" and not path.exists():
         print("Note: no settings file existed yet, so a new one is created.")
     if path.exists() and path.read_text(encoding="utf-8-sig").strip():
@@ -75,12 +125,22 @@ def setup(app):
             if not isinstance(servers, dict):
                 raise ValueError
         except (ValueError, AttributeError):
+            if remove:
+                print("Could not read %s. Please delete the agentvolley entry by hand." % path)
+                return 1
             print("Could not read %s, so it was left alone. Add this under mcpServers:" % path)
             print(json.dumps({"agentvolley": entry}, indent=2))
             return 1
+        if remove and "agentvolley" not in servers:
+            return 0
         backup = path.with_name(path.name + time.strftime(".%Y%m%d-%H%M%S.bak"))
         shutil.copy2(path, backup)
         print("Backup: %s" % backup)
+    if remove:
+        data.get("mcpServers", {}).pop("agentvolley", None)
+        core.write_json(path, data)
+        print("Removed agentvolley from %s" % path)
+        return 0
     data.setdefault("mcpServers", {})["agentvolley"] = entry
     path.parent.mkdir(parents=True, exist_ok=True)
     core.write_json(path, data)
@@ -180,6 +240,10 @@ def main(argv=None):
     p.add_argument("--as", dest="me", choices=agents.AGENTS)
     p = sub.add_parser("setup", help="connect Claude and Antigravity to AgentVolley")
     p.add_argument("app", nargs="?", choices=APPS, help="default: every app found on this computer")
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--auto", action="store_true", default=None, help="let the agents delegate on their own, without asking you now")
+    group.add_argument("--no-auto", dest="auto", action="store_false", help="take that permission back")
+    group.add_argument("--remove", action="store_true", help="undo everything setup did")
     p = sub.add_parser("doctor", help="check the installation")
     p.add_argument("--live", action="store_true")
     a = parser.parse_args(argv)
@@ -189,7 +253,17 @@ def main(argv=None):
         if a.cmd == "mcp":
             return mcp.serve(a.me)
         if a.cmd == "setup":
-            return setup(a.app) if a.app else setup_all()
+            if a.remove:
+                return setup(a.app, remove=True) if a.app else remove_all()
+            if a.auto is False:
+                set_auto([a.app] if a.app else APPS, False)
+                return 0
+            if not a.app:
+                return setup_all(a.auto)
+            code = setup(a.app)
+            if a.auto:
+                set_auto([a.app], True)
+            return code
         if a.cmd == "doctor":
             return doctor(a.live)
         if a.cmd == "start":

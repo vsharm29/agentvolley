@@ -11,6 +11,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 - Verification: checks, allowed paths, blocked-action warnings and a limit on fix rounds.
 - MCP server and `volley` command line, without runtime dependencies.
 - `volley setup` for Claude Code, Claude Desktop and Antigravity, and `volley doctor`.
+- `volley setup` can let the agents delegate on their own, and `--remove` undoes everything.
+- Agents can save delegation rules for a project when you agree.
 - `volley review`: ask the other agent for a second opinion, in both directions.
 - Accepting combines the work with changes made in the meantime, even in the same file. Workers also see uncommitted work.
 - Health of a running job: working, quiet or stuck.

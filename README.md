@@ -78,7 +78,9 @@ The agent you talk to works in your project folder. The other one gets its own c
 
 ## Telling the agents when to delegate
 
-They delegate when you ask, or when part of a larger task stands on its own. To set your own rules for a project, copy the section in [examples/AGENTS.md](examples/AGENTS.md) into its `AGENTS.md`.
+You do not have to mention AgentVolley. Every session knows about it after `volley setup`, which also asks once whether the agents may delegate on their own.
+
+For project rules, just talk: *"Never give the order code to Antigravity."* The agent asks whether to remember it, then saves it in the project's `AGENTS.md` for both agents and your whole team. See [an example](examples/AGENTS.md).
 
 ## Who can send, who can receive
 
@@ -96,6 +98,7 @@ The agents do all of this for you. The commands are for looking under the hood.
 | Command | Purpose |
 |---|---|
 | `volley setup` / `volley doctor --live` | Connect the apps, or test both agents |
+| `volley setup --no-auto` / `--remove` | Stop delegating unasked, or undo everything setup did |
 | `volley start <agent> "<goal>" --allow PATH --check CMD` | Give a task to `antigravity` or `claude` |
 | `volley review <agent> "<focus>" --since COMMIT` | Get a second opinion on your current changes |
 | `volley status [job]` / `volley list` | See progress |

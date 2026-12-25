@@ -1,7 +1,7 @@
 # Example: rules for delegation
 
-Copy the section below into the `AGENTS.md` of your project and adapt it. Antigravity reads `AGENTS.md`.
-For Claude Code, add a line with `@AGENTS.md` to `CLAUDE.md`, so both follow the same rules.
+You do not need to copy this. Tell Claude or Antigravity what you want, and say yes when it asks to remember it.
+This shows the kind of rules that work well in the `AGENTS.md` of a project.
 
 ## Working with AgentVolley
 

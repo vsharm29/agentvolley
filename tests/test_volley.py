@@ -10,7 +10,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
-from agentvolley import agents, cli, core  # noqa: E402
+from agentvolley import agents, cli, core, rules  # noqa: E402
 
 FAKE = str(ROOT / "tests" / "fake_agent.py")
 CHECK = '"%s" check.py' % sys.executable
@@ -282,6 +282,66 @@ class Case(unittest.TestCase):
             self.assertEqual(cli.setup("antigravity"), 1)
             self.assertEqual(path.read_text(), "{ // comment\n}")
 
+    def test_personal_rules_are_added_updated_and_removed(self):
+        home = Path(self.tmp.name) / "user"
+        mine = home / ".claude/CLAUDE.md"
+        mine.parent.mkdir(parents=True)
+        for original in (b"# Mine\r\nBe brief.\r\n", "# Mine\nनमस्ते\n".encode(), b""):
+            with self.subTest(original=original), mock.patch.object(Path, "home", return_value=home), \
+                    mock.patch.dict(os.environ), mock.patch("builtins.print"), mock.patch("sys.stdin") as stdin:
+                os.environ.pop("CLAUDE_CONFIG_DIR", None)
+                mine.write_bytes(original)
+                stdin.isatty.return_value = True
+                with mock.patch("builtins.input", return_value="n"):
+                    cli.set_auto(cli.APPS, None)
+                self.assertEqual(mine.read_bytes(), original)  # no means no
+                with mock.patch("builtins.input", return_value="") as asked:
+                    cli.set_auto(cli.APPS, None)
+                    once = mine.read_bytes()
+                    cli.set_auto(cli.APPS, None)  # running setup again neither asks nor duplicates
+                self.assertEqual(asked.call_count, 1)
+                self.assertEqual(mine.read_bytes(), once)
+                self.assertTrue(once.startswith(original))
+                self.assertIn(b"to Antigravity", once)
+                self.assertIn("to Claude", (home / ".gemini/GEMINI.md").read_text(encoding="utf-8"))
+                cli.set_auto(cli.APPS, False)
+                self.assertEqual(mine.read_bytes(), original)
+
+    def test_setup_without_a_terminal_does_not_edit_personal_files(self):
+        home = Path(self.tmp.name) / "user"
+        with mock.patch.object(Path, "home", return_value=home), mock.patch("builtins.print"), mock.patch("sys.stdin") as stdin:
+            stdin.isatty.return_value = False
+            cli.set_auto(cli.APPS, None)
+        self.assertFalse(home.exists())
+
+    def test_project_rules(self):
+        (self.repo / "CLAUDE.md").write_text("# Ours")
+        (self.repo / "AGENTS.md").write_text("# Team\n\nUse tabs.\n")
+        out = rules.project_rule(str(self.repo), "- Keep src/orders with Claude.")
+        self.assertEqual(out["changed_files"], ["AGENTS.md", "CLAUDE.md"])
+        rules.project_rule(str(self.repo), "UI goes to Antigravity.")
+        out = rules.project_rule(str(self.repo), "UI goes to Antigravity.")
+        self.assertEqual((len(out["rules"]), out["changed_files"]), (2, []))
+        self.assertEqual((self.repo / "CLAUDE.md").read_text(), "# Ours\n\n@AGENTS.md\n")
+        text = (self.repo / "AGENTS.md").read_text()
+        self.assertTrue(text.startswith("# Team\n\nUse tabs.\n\n<!-- agentvolley:begin"), text)
+        for rule in out["rules"]:
+            rules.project_rule(str(self.repo), rule, forget=True)
+        self.assertEqual((self.repo / "AGENTS.md").read_text(), "# Team\n\nUse tabs.\n")
+        for bad in ("", "x --> y", "x" * 301):
+            with self.assertRaises(core.VolleyError):
+                rules.project_rule(str(self.repo), bad)
+        with mock.patch.dict(os.environ, {"VOLLEY_WORKER": "1"}), self.assertRaises(core.VolleyError):
+            rules.project_rule(str(self.repo), "x")
+
+    def test_setup_remove(self):
+        path = Path(self.tmp.name) / "c.json"
+        path.write_text('{"mcpServers": {"other": {"command": "x"}}}')
+        with mock.patch.object(cli, "config_path", return_value=path), mock.patch("builtins.print"):
+            cli.setup("antigravity")
+            cli.setup("antigravity", remove=True)
+        self.assertEqual(json.loads(path.read_text()), {"mcpServers": {"other": {"command": "x"}}})
+
     def test_mcp_end_to_end(self):
         env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))
         proc = subprocess.Popen([sys.executable, "-m", "agentvolley", "mcp", "--as", "antigravity"], env=env,
@@ -295,7 +355,7 @@ class Case(unittest.TestCase):
         try:
             self.assertIn("instructions", ask("initialize", protocolVersion="2025-06-18"))
             listed = {t["name"]: t["description"] for t in ask("tools/list")["tools"]}
-            self.assertEqual(len(listed), 9)
+            self.assertEqual(len(listed), 10)
             self.assertIn("Hand a coding task to Claude", listed["volley_start"])  # enough to be found without a hint
             out = ask("tools/call", name="volley_start", arguments={"repo": str(self.repo), "goal": "Build", "checks": [CHECK]})
             job = json.loads(out["content"][0]["text"])

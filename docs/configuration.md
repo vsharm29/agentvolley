@@ -17,6 +17,8 @@ All are optional environment variables.
 
 | Path | Content |
 |---|---|
+| `~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md` | If you agreed during setup: one marked section. A backup is made first |
+| `AGENTS.md`, `CLAUDE.md` in a project | If you asked an agent to remember a rule: one marked section, and a line that points Claude Code to it |
 | `~/.agentvolley/jobs/<id>/state.json` | Current status |
 | `~/.agentvolley/jobs/<id>/events-N.jsonl` | Everything the agent reported in round N |
 | `~/.agentvolley/jobs/<id>/errors-N.log` | The agent's error output |

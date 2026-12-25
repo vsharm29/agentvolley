@@ -2,13 +2,15 @@
 import json
 import sys
 
-from . import __version__, core
+from . import __version__, core, rules
 
 PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 INSTRUCTIONS = """AgentVolley hands a whole coding task to another agent, which works in the background in its own git worktree.
 - Delegate when the user asks for it, or when part of a larger task is self-contained (UI, tests, boilerplate, bulk edits).
 - Do small tasks yourself. Keep architecture, security and risky business logic yourself.
 - Rules about delegation in the project (AGENTS.md, CLAUDE.md, GEMINI.md) come before these.
+- When the user states a lasting wish about delegation ("never give the order code to Antigravity"), follow it and ask
+  once: "Should I remember this for this project?" After a yes, call volley_remember. Never call it without that yes.
 - To have work checked rather than done, use volley_review. Use it when the user or the project rules ask for a second opinion.
 - Always pass allowed_paths and checks. The checks are run by AgentVolley, not by the worker.
 - The worktree is a fresh checkout without installed dependencies, so a check may need to install them first (npm ci && npm test).
@@ -74,6 +76,11 @@ def tools(me):
                   "type": "string", "description": "Only for needs_human: what the user decided, in their words."}), ["job_id"]),
         _tool("volley_accept", "Combine verified work with the project folder. Does not commit.", job, ["job_id"]),
         _tool("volley_cancel", "Stop a job and discard its work.", job, ["job_id"]),
+        _tool("volley_remember", "Save a delegation rule in the project's AGENTS.md, so both agents follow it in every session. "
+              "Only after the user agreed to save it.",
+              {"repo": {"type": "string", "description": "Absolute path of the git repository"},
+               "rule": {"type": "string", "description": "One plain sentence, e.g. Keep src/orders with Claude."},
+               "forget": {"type": "boolean", "description": "Remove this rule instead", "default": False}}, ["repo", "rule"]),
         _tool("volley_list", "Recent jobs.", {}, [], True),
     ]
 
@@ -87,6 +94,8 @@ def call(me, name, args):
         return core.wait(args["job_id"], max(1, min(int(args.get("seconds", 45)), 45)))
     if name == "volley_accept":
         return core.accept(args["job_id"])  # force is for humans, on the command line
+    if name == "volley_remember":
+        return rules.project_rule(args["repo"], args["rule"], bool(args.get("forget")))
     if name == "volley_reply":
         return core.reply(args["job_id"], args.get("message"), args.get("user_decision"))
     simple = {"volley_status": core.status, "volley_result": core.result, "volley_cancel": core.cancel}
