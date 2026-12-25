@@ -6,8 +6,30 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ### Added
 
+- `volley setup` checks that both agents are installed and signed in, and offers to open the sign-in.
 - Delegate tasks from Claude to Antigravity and from Antigravity to Claude.
 - Background jobs in separate Git worktrees, with status, wait, reply and cancel.
 - Verification: checks, allowed paths, blocked-action warnings and a limit on fix rounds.
 - MCP server and `volley` command line, without runtime dependencies.
 - `volley setup` for Claude Code, Claude Desktop and Antigravity, and `volley doctor`.
+- `volley setup` can let the agents delegate on their own, and `--remove` undoes everything.
+- `volley setup --project` adds rules to one project. Setup warns when it runs in a virtual environment.
+- Agents can save delegation rules for a project when you agree.
+- Usage limits are recognised, with the reset time. Unfinished work can be taken over with `accept --partial`.
+- Run a task with Antigravity's `/goal`, `/boost` or `/teamwork`.
+- `volley review`: ask the other agent for a second opinion, in both directions.
+- Accepting combines the work with changes made in the meantime, even in the same file. Workers also see uncommitted work.
+- Health of a running job: working, quiet or stuck.
+- Workers can dispute a fix. After three rounds without agreement the user decides.
+- `volley setup` without a name connects every app it finds, including the packaged Claude Desktop on Windows.
+- `volley wait`, `status` and `result` use the newest job when none is named.
+
+### Fixed
+
+- A refused command no longer ends an Antigravity job. It is told to continue with its file tools.
+- Setup covers every settings file Claude Desktop may read, and `volley doctor` shows which apps are connected.
+- Reviews quote line numbers of the real file, not of the diff.
+- A Claude worker no longer loads all your connectors.
+- Antigravity starts at once instead of waiting minutes for MCP servers. AgentVolley now uses `agy acp`.
+- Antigravity is told not to run commands that are not approved. Trying one ended the run without any work done.
+- `volley doctor --live` shows the real error message.

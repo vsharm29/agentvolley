@@ -10,11 +10,16 @@ All are optional environment variables.
 | `VOLLEY_MAX_JOBS` | `4` | Jobs that may run at the same time |
 | `VOLLEY_AGY_CMD` | `agy` on PATH | Path to the command, or a JSON list of arguments |
 | `VOLLEY_CLAUDE_CMD` | `claude` on PATH | Same, for Claude |
+| `VOLLEY_CLAUDE_MCP` | not set | Set to `1` to give a Claude worker your MCP servers and connectors. By default it gets none, which saves tokens and keeps mail and other accounts out of reach |
+| `VOLLEY_AGY_PRINT` | not set | Set to `1` to use `agy -p` instead of `agy acp`, for example with `agy` versions before 1.5 |
+| `VOLLEY_AGY_COMMANDS` | not set | Set to `1` if you pre-approved commands in the `agy` settings. Otherwise Antigravity is told not to run any |
 
 ## Files
 
 | Path | Content |
 |---|---|
+| `~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md` | If you agreed during setup: one marked section. A backup is made first |
+| `AGENTS.md`, `CLAUDE.md` in a project | If you asked an agent to remember a rule: one marked section, and a line that points Claude Code to it |
 | `~/.agentvolley/jobs/<id>/state.json` | Current status |
 | `~/.agentvolley/jobs/<id>/events-N.jsonl` | Everything the agent reported in round N |
 | `~/.agentvolley/jobs/<id>/errors-N.log` | The agent's error output |
@@ -25,7 +30,7 @@ Job folders are kept after a job ends. Delete old ones whenever you like.
 
 ## Job statuses
 
-`queued` → `running` → `checking` → one of `ready`, `checks_failed`, `out_of_scope`, `no_changes`, `needs_input`, `failed`, `timed_out`, `canceled`. A `ready` job becomes `accepted`. `lost` means the background process disappeared, for example after a restart.
+`queued` → `running` → `checking` → one of `ready`, `reviewed`, `limit_reached`, `checks_failed`, `out_of_scope`, `no_changes`, `needs_input`, `failed`, `timed_out`, `canceled`. A `ready` job becomes `accepted`. `needs_human` means the agents could not agree in three rounds and the job waits for your decision. `lost` means the background process disappeared, for example after a restart.
 
 ## Manual MCP setup
 
@@ -44,7 +49,9 @@ Job folders are kept after a job ends. Delete old ones whenever you like.
 
 | App | Config file |
 |---|---|
-| Claude Desktop, Windows | `%APPDATA%\Claude\claude_desktop_config.json` |
+| Claude Desktop, Windows | `%LOCALAPPDATA%\Claude-Data\claude_...\claude_desktop_config.json` |
+| Claude Desktop, Windows (older packaged app) | `%LOCALAPPDATA%\Packages\Claude_...\LocalCache\Roaming\Claude\claude_desktop_config.json` |
+| Claude Desktop, Windows (classic installer) | `%APPDATA%\Claude\claude_desktop_config.json` |
 | Claude Desktop, macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` |
 | Antigravity app and CLI | `~/.gemini/config/mcp_config.json` |
 
@@ -52,6 +59,10 @@ If Claude Desktop does not pick up the change, open the file from its developer 
 
 ## Good to know
 
-- Workers start from your **last commit**. Uncommitted changes are not visible to them.
+- AgentVolley never buys anything. But if you turned on extra paid usage in Claude or Antigravity, those apps may use it by themselves. Check that setting (`useG1Credits` in Antigravity) if you do not want that.
+- A usage limit is remembered until its reset, so no job is started in vain. `--ignore-limit` tries anyway.
+
+- Workers start from your project as it is when the job starts, including uncommitted and new files. Files ignored by Git are left out.
+- Claude Desktop cannot be woken by a finished job. It keeps checking until its reply ends. After that, write to it again. Claude Code can be notified.
 - A worktree is a fresh checkout without `node_modules` or a virtual environment, so checks may need to install dependencies first.
 - An agent can only run commands its own settings allow. AgentVolley runs the checks itself, so the worker often does not need to.

@@ -9,7 +9,10 @@ import time
 import traceback
 from pathlib import Path
 
-from . import agents, core
+from . import acp, agents, core, limits
+
+
+MAX_NUDGES = 3
 
 
 def kill_tree(proc):
@@ -28,7 +31,20 @@ def spawn(cmd, **kwargs):
         kwargs["creationflags"] = core.NO_WINDOW
     else:
         kwargs["start_new_session"] = True
-    return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, **kwargs)
+    kwargs.setdefault("stdin", subprocess.DEVNULL)
+    return subprocess.Popen(cmd, **kwargs)
+
+
+def hang_up(proc):
+    """End an agent that would otherwise wait for another message."""
+    try:
+        proc.stdin.close()
+    except OSError:
+        pass
+    try:
+        proc.wait(5)
+    except subprocess.TimeoutExpired:
+        kill_tree(proc)
 
 
 def read_note(tree, name, limit):
@@ -69,21 +85,42 @@ class Round:
 
     def run_agent(self, deadline):
         job, number = self.job, self.state["round"]
-        cmd = agents.build_command(job["to"], job["timeout_minutes"], self.state.get("session"), job["model"])
+        cmd = agents.build_command(job["to"], job["timeout_minutes"], self.state.get("session"), job["model"],
+                                   job.get("command"))
         env = dict(os.environ, VOLLEY_WORKER="1")
         env.pop("CLAUDECODE", None)  # lets the claude CLI start from inside a Claude Code session
         reader = agents.Reader(job["to"])
         seen = [time.time()]
         errors = self.folder / ("errors-%d.log" % number)
+        chat = agents.uses_acp(job["to"])
         with open(errors, "wb") as err:
-            proc = spawn(cmd, stdout=subprocess.PIPE, stderr=err, cwd=job["tree"], env=env)
+            proc = spawn(cmd, stdout=subprocess.PIPE, stderr=err, cwd=job["tree"], env=env,
+                         stdin=subprocess.PIPE if chat else subprocess.DEVNULL)
 
             def pump():
                 with open(self.folder / ("events-%d.jsonl" % number), "wb") as log:
-                    for line in proc.stdout:
+                    def record(line):
                         log.write(line)
                         log.flush()
                         seen[0] = time.time()
+
+                    if chat:
+                        try:
+                            client = acp.Client(proc, reader, record)
+                            session = client.open(job["tree"], self.state.get("session"), job["model"])
+                            client.prompt(session, agents.prompt(job["to"], job.get("command")))
+                            notes = [Path(job["tree"]) / ".volley" / n for n in ("result.md", "question.md", "dispute.md")]
+                            for _ in range(MAX_NUDGES):  # agy ends its turn when one action is refused
+                                if not client.refused or not reader.ok or any(n.exists() for n in notes) \
+                                        or limits.from_reply(reader.final):
+                                    break
+                                client.prompt(session, agents.CONTINUE)
+                        except (acp.AcpError, OSError, ValueError) as exc:
+                            reader.ok, reader.error = False, str(exc)
+                        hang_up(proc)
+                        return
+                    for line in proc.stdout:
+                        record(line)
                         reader.feed(line.decode("utf-8", "replace"))
 
             thread = threading.Thread(target=pump, daemon=True)
@@ -94,7 +131,9 @@ class Round:
             thread.join(10)
         self.state.update(step=reader.step, steps=reader.steps, last_output=seen[0],
                           session=reader.session or self.state.get("session"))
-        return proc.returncode, reader, errors.read_text(encoding="utf-8", errors="replace").strip()
+        # After a finished turn we close agy ourselves, so its exit code says nothing.
+        code = 0 if chat and reader.ok else proc.returncode
+        return code, reader, errors.read_text(encoding="utf-8", errors="replace").strip()
 
     def snapshot(self):
         """Save the patch before checks run, so build output never gets in."""
@@ -131,7 +170,7 @@ class Round:
 
     def run(self):
         deadline = time.time() + self.job["timeout_minutes"] * 60
-        self.save(status="running", step="starting")
+        self.save(status="running", step="starting", began=time.time())
         code, reader, stderr = self.run_agent(deadline)
         warnings = []
         if self.stop == "canceled":
@@ -141,6 +180,21 @@ class Round:
         if self.stop:
             return self.finish(self.stop, files=files, summary=summary,
                                problems=["Stopped after %d minutes." % self.job["timeout_minutes"]])
+        limit = limits.from_reply(reader.final) if self.job["to"] == "antigravity" else None
+        if code or not reader.ok:
+            limit = limit or reader.limit or limits.from_error(self.job["to"], reader.error) \
+                or limits.from_error(self.job["to"], stderr[-3000:])
+        if limit:
+            resets = limits.remember(self.job["to"], limit)
+            return self.finish("limit_reached", files=files, summary=read_note(self.job["tree"], "result.md", 3000),
+                               resets=limits.clock(resets) if resets else "unknown", problems=[limit["text"]])
+        limits.forget(self.job["to"])
+        command = self.job.get("command")
+        if command and reader.commands and command not in reader.commands:
+            warnings.append("This Antigravity does not offer /%s, so it was probably ignored." % command)
+        if (code or not reader.ok) and (agents.signed_out(reader.error) or agents.signed_out(stderr[-3000:])):
+            return self.finish("failed", signed_out=True, files=files, problems=[
+                "%s is not signed in on the command line." % self.job["to"].capitalize()])
         if code or not reader.ok:
             return self.finish("failed", files=files, summary=summary, problems=[
                 p for p in ["Exit code %s" % code, reader.error, stderr[-800:]] if p])
@@ -154,6 +208,16 @@ class Round:
         denied = [line for line in stderr.splitlines() if re.search(r"denied|permission|approv", line, re.I)]
         if denied:
             warnings.append("The agent reported: " + " | ".join(denied)[:600])
+        if self.job.get("kind") == "review":
+            found = re.match(r"\W*VERDICT\W+(approve|changes)\b", summary or "", re.I)
+            if files:
+                warnings.append("The reviewer edited files. Those edits were discarded.")
+            return self.finish("reviewed", summary=summary, warnings=warnings,
+                               verdict=found.group(1).lower() if found else "unclear")
+        dispute = read_note(self.job["tree"], "dispute.md", 2000)
+        if dispute:
+            self.state["dispute"] = dispute
+            warnings.append("The worker disagrees with something. Read 'dispute' before you decide.")
         outside = [f for f in files if not core.in_scope(f, self.job["allowed_paths"])]
         if not files:
             return self.finish("no_changes", files=files, summary=summary, warnings=warnings)

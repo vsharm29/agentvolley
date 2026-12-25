@@ -12,9 +12,10 @@ from pathlib import Path
 from . import agents
 
 ACTIVE = ("queued", "running", "checking")
-MAX_FIX_ROUNDS = 2
+MAX_FIX_ROUNDS = 3  # then a person decides
 MAX_ANSWERS = 5
 LOST_AFTER = 60  # seconds without a heartbeat
+QUIET_AFTER, STUCK_AFTER = 180, 600  # seconds without output from the agent
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -54,12 +55,18 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def git(cwd, *args, raw=False):
-    proc = subprocess.run(["git", "-C", str(cwd)] + list(args), stdin=subprocess.DEVNULL,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
-    if proc.returncode:
+IDENTITY = {"GIT_%s_%s" % (role, key): value for role in ("AUTHOR", "COMMITTER")
+            for key, value in (("NAME", "AgentVolley"), ("EMAIL", "agentvolley@localhost"))}
+
+
+def git(cwd, *args, raw=False, env=None, data=None, codes=None):
+    proc = subprocess.run(["git", "-C", str(cwd)] + list(args), input=data or b"",
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW,
+                          env=dict(os.environ, **env) if env else None)
+    if proc.returncode not in (codes or (0,)):
         raise VolleyError("git %s failed: %s" % (args[0], proc.stderr.decode("utf-8", "replace").strip()[:500]))
-    return proc.stdout if raw else proc.stdout.decode("utf-8", "replace").strip()
+    out = proc.stdout if raw else proc.stdout.decode("utf-8", "replace").strip()
+    return (proc.returncode, out) if codes else out
 
 
 TASK = """# Task from {sender}
@@ -76,26 +83,67 @@ TASK = """# Task from {sender}
 - Work only inside the current directory. It is a disposable git worktree.
 - Do not commit, push, merge or switch branches.
 - Do not hand this task to another agent.
-- After you stop, these commands are run against your work: {checks}
+{commands}- After you stop, these commands are run against your work: {checks}
 - If you are missing a decision only the sender can make, write the question to
   `.volley/question.md` and stop. Do not guess.
+- If you think a requested fix is wrong, do not make it. Write why, with evidence, to
+  `.volley/dispute.md`. Agreeing just to finish helps nobody.
 - Otherwise finish by writing `.volley/result.md`: what you changed, what you
   could not do, and anything the reviewer should look at. Keep it under 300 words.
 """
+
+
+REVIEW = """# Review request from {sender}
+
+Another agent, or a person, changed this project. Review the work. Do not fix it.
+
+## What to look at
+{goal}
+
+The change is in `.volley/changes.diff`. The files around you already contain it.
+
+## Rules
+- Do not change, create or delete project files.
+- Do not hand this task to another agent.
+{commands}- Report real problems only: bugs, missed requirements, security, data loss. Name the file
+  and line, and say how it fails. Take line numbers from the project file itself, never from
+  `changes.diff`, where they are different. Leave out matters of taste.
+- If you are answered and still disagree, say why with evidence. If you were wrong, say so.
+- If you are missing a decision only the sender can make, write the question to
+  `.volley/question.md` and stop.
+- Otherwise write `.volley/result.md`. Its first line must be exactly `VERDICT: approve` or
+  `VERDICT: changes`. Then list the problems, most serious first. Keep it under 400 words.
+"""
+
+
+# `agy -p` ends the whole run, and calls it a success, when a command is not pre-approved.
+NO_COMMANDS = """- Do not run shell commands, not even to list files. They are not approved here and
+  can end your run. Use your file tools to find, read, create and edit files.
+"""
+
+
+def _commands(agent):
+    return NO_COMMANDS if agent == "antigravity" and not os.environ.get("VOLLEY_AGY_COMMANDS") else ""
 
 
 def _bullets(items, empty):
     return "\n".join("- %s" % i for i in items) if items else empty
 
 
-def start(repo, goal, to, sender="the user", allowed_paths=None, acceptance=None,
-          checks=None, model=None, timeout_minutes=30):
+def _check_limit(agent, ignore=False):
+    from . import limits  # limits needs this module
+    entry = None if ignore else limits.blocked_until(agent)
+    if entry:
+        when = limits.clock(entry["until"]) if entry["known"] else "an unknown time"
+        raise VolleyError("%s has used up its plan until %s. Do this work yourself and tell the user. If they asked for a "
+                          "second opinion or for this agent in particular, ask them what to do. Use ignore_limit only if the "
+                          "user says the limit is gone." % (agent.capitalize(), when))
+
+
+def _open_repo(repo, to, timeout_minutes, model, ignore_limit=False):
+    """Everything that must be true before a job may exist."""
     if to not in agents.AGENTS:
         raise VolleyError("'to' must be one of: %s" % ", ".join(agents.AGENTS))
-    if not goal or not goal.strip():
-        raise VolleyError("goal is empty")
-    allowed_paths, acceptance, checks = allowed_paths or [], acceptance or [], checks or []
-    timeout_minutes = max(1, min(int(timeout_minutes), 240))
     where = Path(repo).expanduser()
     if not where.is_absolute() or not where.is_dir():
         raise VolleyError("repo must be the absolute path of an existing folder")
@@ -110,34 +158,90 @@ def start(repo, goal, to, sender="the user", allowed_paths=None, acceptance=None
         agents.build_command(to, timeout_minutes, model=model)
     except (RuntimeError, ValueError) as exc:
         raise VolleyError(str(exc))
+    _check_limit(to, ignore_limit)
     limit = int(os.environ.get("VOLLEY_MAX_JOBS", "4"))
     if sum(j["status"] in ACTIVE for j in list_jobs(limit=200)) >= limit:
         raise VolleyError("%d jobs are already running. Wait for one or cancel it." % limit)
+    return root, base
 
+
+def _create(root, base, task, job, notes=None):
     job_id = "v-" + secrets.token_hex(4)
     folder = home() / "jobs" / job_id
     tree = home() / "worktrees" / job_id
     folder.mkdir(parents=True)
     tree.parent.mkdir(parents=True, exist_ok=True)
     git(root, "worktree", "add", "--detach", str(tree), base)
-    task = TASK.format(sender=sender, goal=goal.strip(),
+    write_json(folder / "job.json", dict(job, id=job_id, repo=str(root), base=base, tree=str(tree), created=time.time()))
+    write_json(folder / "state.json", {"status": "queued", "round": 0, "fixes": 0, "answers": 0,
+                                       "heartbeat": time.time()})
+    _launch(folder, tree, task, notes)
+    return {"job_id": job_id, "status": "queued", "to": job["to"]}
+
+
+def _minutes(value):
+    return max(1, min(int(value), 240))
+
+
+def start(repo, goal, to, sender="the user", allowed_paths=None, acceptance=None,
+          checks=None, model=None, timeout_minutes=30, command=None, ignore_limit=False):
+    if not goal or not goal.strip():
+        raise VolleyError("goal is empty")
+    if command:
+        command = command.strip().lstrip("/").lower()
+        if to != "antigravity" or command not in agents.COMMANDS:
+            raise VolleyError("command must be one of %s, and only works with antigravity." % ", ".join(agents.COMMANDS))
+    allowed_paths, acceptance, checks = allowed_paths or [], acceptance or [], checks or []
+    timeout_minutes = _minutes(timeout_minutes)
+    root, base = _open_repo(repo, to, timeout_minutes, model, ignore_limit)
+    if git(root, "status", "--porcelain", "--untracked-files=normal"):
+        base = _snapshot(root)  # let the worker see work that is not committed yet
+    task = TASK.format(sender=sender, goal=goal.strip(), commands=_commands(to),
                        paths=_bullets(allowed_paths, "Any file, but change only what the task needs."),
                        acceptance=_bullets(acceptance, "The goal above is met."),
                        checks=", ".join("`%s`" % c for c in checks) or "(none given)")
-    job = {"id": job_id, "to": to, "from": sender, "repo": str(root), "base": base, "tree": str(tree),
-           "goal": goal.strip(), "allowed_paths": allowed_paths, "checks": checks, "model": model,
-           "timeout_minutes": timeout_minutes, "created": time.time()}
-    write_json(folder / "job.json", job)
-    write_json(folder / "state.json", {"status": "queued", "round": 0, "fixes": 0, "answers": 0,
-                                       "heartbeat": time.time()})
-    _launch(folder, tree, task)
-    out = {"job_id": job_id, "status": "queued", "to": to}
-    if git(root, "status", "--porcelain", "--untracked-files=normal"):
-        out["warning"] = "The repo has uncommitted changes. The worker starts from the last commit and cannot see them."
-    return out
+    return _create(root, base, task, {
+        "kind": "edit", "to": to, "from": sender, "goal": goal.strip(), "allowed_paths": allowed_paths,
+        "checks": checks, "model": model, "timeout_minutes": timeout_minutes, "command": command})
 
 
-def _launch(folder, tree, task):
+def _snapshot(root):
+    """A commit of the checkout as it is now, new files included. Touches neither files nor index."""
+    index = _temp_index()
+    env = dict(IDENTITY, GIT_INDEX_FILE=str(index))
+    try:
+        git(root, "read-tree", "HEAD", env=env)
+        git(root, "add", "-A", "--", ".", ":(exclude).volley", env=env)
+        return git(root, "commit-tree", git(root, "write-tree", env=env), "-p", "HEAD", "-m", "volley", env=env)
+    finally:
+        _drop(index)
+
+
+def _review_diff(root, since, snapshot):
+    diff = git(root, "diff", "--no-color", "--no-ext-diff", "--no-textconv", since, snapshot, raw=True)
+    if not diff.strip():
+        raise VolleyError("There is nothing to review. If the work is committed already, pass 'since', "
+                          "for example HEAD~1 or main.")
+    return {"changes.diff": diff}
+
+
+def review(repo, to, focus="", sender="the user", since="HEAD", model=None, timeout_minutes=20,
+           ignore_limit=False):
+    """Ask an agent for an opinion on the current state of the checkout. Changes nothing."""
+    timeout_minutes = _minutes(timeout_minutes)
+    root, _ = _open_repo(repo, to, timeout_minutes, model, ignore_limit)
+    if since.startswith("-"):
+        raise VolleyError("invalid 'since'")
+    since = git(root, "rev-parse", "--verify", since + "^{commit}")
+    snapshot = _snapshot(root)
+    notes = _review_diff(root, since, snapshot)
+    goal = focus.strip() or "Does the change do what it should, without breaking anything?"
+    return _create(root, snapshot, REVIEW.format(sender=sender, goal=goal, commands=_commands(to)), {
+        "kind": "review", "to": to, "from": sender, "goal": goal, "since": since, "allowed_paths": [],
+        "checks": [], "model": model, "timeout_minutes": timeout_minutes}, notes)
+
+
+def _launch(folder, tree, task, notes=None):
     note = Path(tree) / ".volley"
     if note.is_symlink():
         raise VolleyError(".volley is a symlink in this repo; refusing to write through it")
@@ -145,6 +249,8 @@ def _launch(folder, tree, task):
         shutil.rmtree(note)
     note.mkdir()
     (note / "task.md").write_text(task, encoding="utf-8")
+    for name, data in (notes or {}).items():
+        (note / name).write_bytes(data)
     kwargs = {"creationflags": NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" \
         else {"start_new_session": True}
     env = dict(os.environ)
@@ -153,6 +259,30 @@ def _launch(folder, tree, task):
     with open(folder / "runner.log", "ab") as log:
         subprocess.Popen([sys.executable, "-m", "agentvolley.runner", folder.name], stdin=subprocess.DEVNULL,
                          stdout=log, stderr=log, cwd=str(folder), env=env, close_fds=True, **kwargs)
+
+
+SLOW_START = "Nothing has come back yet. See docs/troubleshooting.md if this lasts longer than two minutes."
+
+
+def _health(state, out):
+    """Is the other agent getting anywhere? Judged by its output, not by what it claims."""
+    quiet = out["seconds_since_output"]
+    if state["status"] == "checking":
+        return "checking", None
+    if quiet >= STUCK_AFTER:
+        return "stuck", "No output for %d minutes. Cancel it, then try again or do the work yourself." % (quiet // 60)
+    if quiet >= QUIET_AFTER:
+        return "quiet", "No output for %d minutes. It may be thinking. Look again in a few minutes." % (quiet // 60)
+    if not out["steps"] and out["minutes"] > 1:
+        return "starting", SLOW_START
+    return "working", None
+
+
+def latest_job():
+    jobs = list_jobs(limit=1)
+    if not jobs:
+        raise VolleyError("There are no jobs yet.")
+    return jobs[0]["job_id"]
 
 
 def status(job_id):
@@ -166,7 +296,12 @@ def status(job_id):
            "fix_rounds_used": state["fixes"]}
     if state["status"] in ACTIVE:
         out.update(current_step=state.get("step"), steps=state.get("steps", 0),
-                   seconds_since_output=round(time.time() - state.get("last_output", time.time())))
+                   seconds_since_output=round(time.time() - state.get("last_output", state.get("began", time.time()))))
+        out["health"], hint = _health(state, out)
+        if hint:
+            out["hint"] = hint
+    if state.get("resets"):
+        out["resets"] = state["resets"]
     if state.get("question"):
         out["question"] = state["question"]
     return out
@@ -176,16 +311,22 @@ def wait(job_id, seconds):
     end = time.time() + seconds
     while True:
         now = status(job_id)
-        if now["status"] not in ACTIVE or time.time() >= end:
+        if now["status"] not in ACTIVE or now.get("health") == "stuck" or time.time() >= end:
             return now
         time.sleep(min(1, max(0.05, end - time.time())))
 
 
 NEXT = {
+    "limit_reached": "The other agent's plan is used up. Do not retry before the reset and never agree to paid usage. Read the "
+                     "unfinished work in the patch, take what is good with accept and partial=true, finish the rest yourself, "
+                     "and tell the user. Ask the user first if this was a review or if they wanted this agent in particular.",
+    "reviewed": "This is an opinion, so check each point against the code. Fix what is right. If you disagree, reply with evidence.",
+    "needs_human": "Stop. Show the user both positions, fairly and briefly, and ask them to decide. Then reply with "
+                   "user_decision set to their answer.",
     "ready": "Review the patch yourself, then accept, or reply with fixes.",
     "checks_failed": "Reply with what to fix.",
     "out_of_scope": "The worker changed files it was not allowed to. Reply, or cancel.",
-    "no_changes": "Nothing was changed. Read the summary, then reply or cancel.",
+    "no_changes": "Nothing was changed. Read the warnings and summary, then reply or cancel.",
     "needs_input": "Answer the question with reply. Ask the user if you do not know.",
     "failed": "Read the problems. Reply to retry, or cancel.",
     "timed_out": "Reply to continue, or cancel and split the task.",
@@ -197,17 +338,21 @@ def result(job_id):
     state, out = read_json(folder / "state.json"), status(job_id)
     if out["status"] in ACTIVE:
         return out
-    for key in ("summary", "files", "checks", "problems", "warnings"):
+    for key in ("verdict", "summary", "dispute", "positions", "files", "checks", "problems", "warnings"):
         if state.get(key):
             out[key] = state[key]
-    if (folder / "changes.patch").exists():
+    if out["status"] != "reviewed" and (folder / "changes.patch").exists():
         out["patch"] = str(folder / "changes.patch")
     if NEXT.get(out["status"]):
         out["next"] = NEXT[out["status"]]
+    if state.get("signed_out"):
+        out["next"] = ("Ask the user to sign in once by running `%s` in a terminal. Signing in to the desktop app is not "
+                       "enough. Never ask for a password or code yourself. Then reply to continue, or do the work yourself."
+                       % agents.login_command(out["to"]))
     return out
 
 
-def reply(job_id, message):
+def reply(job_id, message=None, user_decision=None, ignore_limit=False):
     folder = job_dir(job_id)
     job, state = read_json(folder / "job.json"), read_json(folder / "state.json")
     current = status(job_id)["status"]
@@ -215,21 +360,48 @@ def reply(job_id, message):
         raise VolleyError("The job is still running. Wait for it, or cancel it.")
     if current in ("accepted", "canceled"):
         raise VolleyError("The job is closed (%s). Start a new one." % current)
+    decided = bool(user_decision and user_decision.strip())
+    if decided and current != "needs_human":
+        raise VolleyError("user_decision is only for a job that is waiting for the user (needs_human).")
+    if current == "needs_human" and not decided:
+        raise VolleyError("This job waits for the user. Ask them, then pass their answer as user_decision.")
+    message = user_decision if decided else message
     if not message or not message.strip():
         raise VolleyError("message is empty")
+    _check_limit(job["to"], ignore_limit)
     answering = current == "needs_input"
+    if decided:
+        state.update(fixes=0, answers=0)
     counter, limit = ("answers", MAX_ANSWERS) if answering else ("fixes", MAX_FIX_ROUNDS)
-    if state[counter] >= limit:
-        raise VolleyError("Limit of %d %s reached. Stop and ask the user how to continue." % (limit, counter))
+    if state[counter] >= limit and current != "limit_reached":
+        state.update(status="needs_human", positions={
+            job["from"]: message.strip()[:2000],
+            job["to"]: state.get("dispute") or state.get("question") or state.get("summary")
+            or "; ".join(state.get("problems") or []) or "(no answer)"})
+        write_json(folder / "state.json", state)
+        return result(job_id)
     state = {"status": "queued", "round": state["round"] + 1, "fixes": state["fixes"], "answers": state["answers"],
              "session": state.get("session"), "heartbeat": time.time()}
-    state[counter] += 1
-    task = TASK.format(sender=job["from"], paths=_bullets(job["allowed_paths"], "Any file, but change only what the task needs."),
+    state[counter] += current != "limit_reached"  # running out is nobody's mistake
+    review_job = job.get("kind") == "review"
+    title = "The user has decided. Follow this:" if decided else "Answer to your question:" if answering else \
+        "You were cut off by a usage limit. Your files are as you left them. Continue:" if current == "limit_reached" else \
+        "The author answers your review. The files and the diff are up to date:" if review_job else \
+        "Your work was reviewed. Fix this:"
+    goal = "%s\n\n%s\n\n## Original request\n%s" % (title, message.strip(), job["goal"])
+    if review_job:
+        snapshot = _snapshot(job["repo"])
+        notes = _review_diff(job["repo"], job["since"], snapshot)
+        git(job["tree"], "reset", "-q", "--hard", snapshot)
+        git(job["tree"], "clean", "-fdq")
+        write_json(folder / "job.json", dict(job, base=snapshot))
+        write_json(folder / "state.json", state)
+        _launch(folder, job["tree"], REVIEW.format(sender=job["from"], goal=goal, commands=_commands(job["to"])), notes)
+        return {"job_id": job_id, "status": "queued", "round": state["round"]}
+    task = TASK.format(sender=job["from"], commands=_commands(job["to"]), paths=_bullets(job["allowed_paths"], "Any file, but change only what the task needs."),
                        acceptance="The original task is met and the message above is dealt with.",
                        checks=", ".join("`%s`" % c for c in job["checks"]) or "(none given)",
-                       goal="%s\n\n%s\n\n## Original task\n%s" % (
-                           "Answer to your question:" if answering else "Your work was reviewed. Fix this:",
-                           message.strip(), job["goal"]))
+                       goal=goal)
     write_json(folder / "state.json", state)
     _launch(folder, job["tree"], task)
     return {"job_id": job_id, "status": "queued", "round": state["round"]}
@@ -257,24 +429,98 @@ def remove_tree(job):
         pass  # A file may still be open on Windows. `git worktree prune` clears it later.
 
 
-def accept(job_id, force=False):
-    """Apply the verified patch to the user's checkout, staged and uncommitted."""
+def _temp_index():
+    home().mkdir(parents=True, exist_ok=True)
+    return home() / ("index-" + secrets.token_hex(4))
+
+
+def _drop(index):
+    for left in (index, index.with_name(index.name + ".lock")):
+        if left.exists():
+            left.unlink()
+
+
+def _write_files(root, tree, names):
+    """Write files of a git tree to disk, with the line endings the user's git is set to."""
+    index = _temp_index()
+    try:
+        git(root, "read-tree", tree, env={"GIT_INDEX_FILE": str(index)})
+        git(root, "checkout-index", "-f", "-z", "--stdin", env={"GIT_INDEX_FILE": str(index)},
+            data="".join(n + "\0" for n in names).encode("utf-8"))
+    finally:
+        _drop(index)
+
+
+def _names(root, *args):
+    return [n for n in git(root, "diff", "--name-only", "--no-renames", "-z", *args).split("\0") if n]
+
+
+def _merge(root, job_id, commits, drafts):
+    """Merge in a throwaway worktree. Returns the merged tree, or the files that clash."""
+    place = home() / "worktrees" / (job_id + "-merge-" + secrets.token_hex(2))
+    git(root, "worktree", "add", "--detach", str(place), commits[0])
+    try:
+        code, out = git(place, "merge", "--no-commit", "--no-ff", commits[1], codes=(0, 1), env=IDENTITY)
+        clashes = _names(place, "--diff-filter=U")
+        for name in clashes:
+            if (place / name).is_file():
+                (drafts / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(place / name, drafts / name)
+        if code and not clashes:
+            raise VolleyError("The work could not be combined, so nothing was changed. %s" % out[-300:])
+        return (None if clashes else git(place, "write-tree")), clashes
+    finally:
+        remove_tree({"repo": root, "tree": str(place)})
+
+
+def accept(job_id, force=False, partial=False):
+    """Combine the verified work with the user's checkout as it is now. Never commits."""
     folder = job_dir(job_id)
     job, state = read_json(folder / "job.json"), read_json(folder / "state.json")
     current = status(job_id)["status"]
-    if current != "ready" and not (force and current in ("checks_failed", "out_of_scope")):
+    unfinished = partial and current in ("limit_reached", "timed_out", "failed", "lost") and job.get("kind") != "review"
+    if unfinished:
+        outside = [f for f in state.get("files") or [] if not in_scope(f, job["allowed_paths"])]
+        if not state.get("files") or outside:
+            raise VolleyError("There is no unfinished work to take." if not outside else
+                              "The unfinished work touches files outside the allowed paths: %s" % ", ".join(outside[:20]))
+    elif current != "ready" and not (force and current in ("checks_failed", "out_of_scope")):
         raise VolleyError("Cannot accept a job that is '%s'." % current)
-    patch = str(folder / "changes.patch")
+    root, index = job["repo"], _temp_index()
     try:
-        git(job["repo"], "apply", "--index", "--check", patch)
-    except VolleyError as exc:
-        raise VolleyError("The patch does not apply cleanly, so nothing was changed. %s" % exc)
-    git(job["repo"], "apply", "--index", patch)
+        env = {"GIT_INDEX_FILE": str(index)}
+        git(root, "read-tree", job["base"], env=env)
+        git(root, "apply", "--cached", str(folder / "changes.patch"), env=env)
+        theirs = git(root, "write-tree", env=env)
+    finally:
+        _drop(index)
+    now = _snapshot(root)
+    commits = [git(root, "commit-tree", tree, "-p", job["base"], "-m", "volley", env=IDENTITY)
+               for tree in (now + "^{tree}", theirs)]
+    drafts = folder / "conflicts"
+    merged, clashes = _merge(root, job_id, commits, drafts)
+    if clashes:
+        return {"job_id": job_id, "status": "conflict", "files": clashes, "drafts": str(drafts),
+                "note": "You both changed the same lines, so nothing was applied.",
+                "next": "Combine both versions in the project yourself. The drafts mark each clash with <<<<<<< and >>>>>>>, "
+                        "yours first. The other changed files are in the patch. If the two versions express different "
+                        "decisions, settle that with reply first. Run the checks, then cancel this job.",
+                "patch": str(folder / "changes.patch")}
+    gone = _names(root, "--diff-filter=D", now, merged)
+    _write_files(root, merged, _names(root, "--diff-filter=d", now, merged))
+    for name in gone:
+        (Path(root) / name).unlink()
     state.update(status="accepted")
     write_json(folder / "state.json", state)
     remove_tree(job)
-    return {"job_id": job_id, "status": "accepted", "files": state.get("files", []),
-            "note": "Changes are staged in %s and not committed." % job["repo"]}
+    mixed = git(root, "rev-parse", now + "^{tree}") != git(root, "rev-parse", job["base"] + "^{tree}")
+    out = {"job_id": job_id, "status": "accepted", "files": state.get("files", []),
+           "note": "The changes are in %s, not committed." % root}
+    if unfinished:
+        out["next"] = "This work is unfinished and was never checked. Complete it, then run the checks."
+    elif mixed:
+        out["next"] = "The project changed while the job ran, and both sets of changes were combined. Run the checks again."
+    return out
 
 
 def list_jobs(limit=20):

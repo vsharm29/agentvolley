@@ -10,7 +10,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
-from agentvolley import agents, cli, core  # noqa: E402
+from agentvolley import agents, cli, core, limits, rules  # noqa: E402
 
 FAKE = str(ROOT / "tests" / "fake_agent.py")
 CHECK = '"%s" check.py' % sys.executable
@@ -51,6 +51,80 @@ class Case(unittest.TestCase):
         core.wait(job, 40)
         return core.result(job)
 
+    def with_print_mode(self):
+        """Use `agy -p`, the fallback, instead of `agy acp`."""
+        patcher = mock.patch.dict(os.environ, {"VOLLEY_AGY_PRINT": "1"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_print_mode_fallback(self):
+        self.with_print_mode()
+        job = self.go("BROKEN")
+        self.assertEqual(self.end(job)["status"], "checks_failed")
+        core.reply(job, "Make it good")
+        self.assertEqual(self.end(job)["status"], "ready")
+
+    def test_a_refused_command_does_not_end_the_job(self):
+        out = self.end(self.go("HASTY", command="goal"))
+        self.assertEqual((out["status"], out["files"]), ("ready", ["app/page.txt"]), out)
+        self.assertIn("Get-ChildItem", out["warnings"][0])
+
+    def test_first_message_forbids_commands_only_for_antigravity(self):
+        self.assertIn("Do not run any shell command", agents.prompt("antigravity", "goal"))
+        self.assertNotIn("shell command", agents.prompt("claude"))
+        with mock.patch.dict(os.environ, {"VOLLEY_AGY_COMMANDS": "1"}):
+            self.assertNotIn("shell command", agents.prompt("antigravity"))
+
+    def test_only_file_work_inside_the_worktree_is_allowed(self):
+        out = self.end(self.go("RULES"))
+        self.assertEqual(out["status"], "ready", out)
+        for name in ("npm test", "Edit outside", "Edit git"):
+            self.assertIn(name, out["warnings"][0])
+
+    def test_replayed_history_is_ignored(self):
+        job = self.go("NOTHING")
+        self.end(job)
+        core.reply(job, "again")
+        self.assertEqual(self.end(job)["summary"], "done")
+
+    def test_signed_out_agents_are_noticed(self):
+        for to in agents.AGENTS:
+            self.assertIs(cli.signed_in(to), True)
+        with mock.patch.dict(os.environ, {"FAKE_SIGNED_OUT": "1"}):
+            for to in agents.AGENTS:
+                with self.subTest(to=to):
+                    self.assertIs(cli.signed_in(to), False)
+                    out = self.end(self.go("Build", to))
+                    self.assertEqual(out["status"], "failed")
+                    self.assertIn("not signed in", out["problems"][0])
+                    self.assertIn(agents.login_command(to), out["next"])
+
+    def test_setup_offers_the_sign_in(self):
+        for answer, logins in (("n", 0), ("", 2)):
+            with mock.patch.object(cli, "signed_in", return_value=False), mock.patch("builtins.print"), \
+                    mock.patch("sys.stdin") as stdin, mock.patch("builtins.input", return_value=answer), \
+                    mock.patch.object(cli.subprocess, "call") as call:
+                stdin.isatty.return_value = True
+                self.assertFalse(cli.check_agents())
+                self.assertEqual(call.call_count, logins)
+        with mock.patch.object(cli.agents, "base_command", return_value=None), mock.patch("builtins.print") as shown:
+            self.assertFalse(cli.check_agents())
+        self.assertIn("install", str(shown.call_args_list))
+
+    def test_doctor_live(self):
+        self.assertEqual(cli.live_test("antigravity", agents.base_command("antigravity")), (True, "OK"))
+
+    def test_setup_finds_the_packaged_windows_app(self):
+        base = Path(self.tmp.name)
+        folder = base / "Packages/Claude_abc/LocalCache/Roaming/Claude"
+        folder.mkdir(parents=True)
+        with mock.patch.object(sys, "platform", "win32"), \
+                mock.patch.dict(os.environ, {"LOCALAPPDATA": str(base), "APPDATA": str(base / "Roaming")}):
+            self.assertEqual(cli.config_path("claude-desktop"), folder / "claude_desktop_config.json")
+            newer = base / "Claude-Data/claude_abc"
+            newer.mkdir(parents=True)
+            self.assertEqual(cli.config_path("claude-desktop"), newer / "claude_desktop_config.json")
+
     def test_both_directions_verify_and_accept(self):
         for to in agents.AGENTS:
             with self.subTest(to=to):
@@ -61,9 +135,9 @@ class Case(unittest.TestCase):
                 self.assertFalse((self.repo / "app").exists())  # untouched until accepted
                 core.accept(out["job_id"])
                 self.assertIn("नमस्ते", (self.repo / "app/page.txt").read_text(encoding="utf-8"))
-                self.assertEqual(self.git("status", "--porcelain"), "A  app/page.txt")
+                self.assertEqual(self.git("status", "--porcelain"), "?? app/")
                 self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
-                self.git("reset", "-q", "--hard")
+                self.git("clean", "-fdq")
 
     def test_worker_claims_success_but_check_fails_then_fix(self):
         job = self.go("BROKEN")
@@ -81,8 +155,110 @@ class Case(unittest.TestCase):
             self.assertEqual(self.end(job)["status"], "failed")
             core.reply(job, "again")
         self.assertIn("quota", " ".join(self.end(job)["problems"]))
-        with self.assertRaisesRegex(core.VolleyError, "ask the user"):
+        out = core.reply(job, "still wrong")
+        self.assertEqual(out["status"], "needs_human")
+        self.assertEqual(out["positions"]["the user"], "still wrong")
+        self.assertIn("quota", out["positions"]["antigravity"])
+        with self.assertRaisesRegex(core.VolleyError, "waits for the user"):
             core.reply(job, "again")
+        core.reply(job, user_decision="Do it my way")
+        self.assertIn("The user has decided", (core.home() / "worktrees" / job / ".volley/task.md").read_text(encoding="utf-8"))
+        self.end(job)
+        with self.assertRaisesRegex(core.VolleyError, "only for a job"):
+            core.reply(job, user_decision="again")
+
+    def test_worker_can_disagree(self):
+        job = self.go("DISPUTE")
+        self.end(job)
+        core.reply(job, "Change it")
+        out = self.end(job)
+        self.assertEqual((out["status"], out["dispute"]), ("ready", "The spec says otherwise"))
+
+    def test_review_in_both_directions(self):
+        (self.repo / "new.txt").write_text("bad\n")
+        before = self.git("status", "--porcelain")
+        for to in agents.AGENTS:
+            with self.subTest(to=to):
+                (self.repo / "new.txt").write_text("bad\n")
+                job = core.review(str(self.repo), to, "MEDDLE")["job_id"]
+                out = self.end(job)
+                self.assertEqual((out["status"], out["verdict"]), ("reviewed", "changes"), out)
+                self.assertIn("discarded", out["warnings"][0])
+                self.assertEqual(self.git("status", "--porcelain"), before)
+                with self.assertRaises(core.VolleyError):
+                    core.accept(job, force=True)
+                (self.repo / "new.txt").write_text("good\n")  # the author fixes it, the reviewer looks again
+                core.reply(job, "Fixed")
+                self.assertEqual(self.end(job)["verdict"], "approve")
+        self.assertEqual(self.end(core.review(str(self.repo), "claude", "NOVERDICT")["job_id"])["verdict"], "unclear")
+
+    def test_review_of_committed_work_and_of_nothing(self):
+        with self.assertRaisesRegex(core.VolleyError, "nothing to review"):
+            core.review(str(self.repo), "claude")
+        (self.repo / "new.txt").write_text("good\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "second")
+        self.assertEqual(self.end(core.review(str(self.repo), "claude", since="HEAD~1")["job_id"])["verdict"], "approve")
+
+    def test_usage_limit_in_both_directions(self):
+        for to in agents.AGENTS:
+            with self.subTest(to=to):
+                job = self.go("LIMIT", to, allowed_paths=["app"])
+                out = self.end(job)
+                self.assertEqual((out["status"], out["files"]), ("limit_reached", ["app/page.txt"]), out)
+                self.assertRegex(out["resets"], r"\d\d:\d\d")
+                for again in (lambda: self.go("x", to), lambda: core.reply(job, "go on")):
+                    with self.assertRaisesRegex(core.VolleyError, "used up its plan"):
+                        again()
+                with self.assertRaises(core.VolleyError):
+                    core.accept(job)
+                self.assertIn("unfinished", core.accept(job, partial=True)["next"])
+                self.assertEqual((self.repo / "app/page.txt").read_text(), "half")
+                self.git("clean", "-fdq")
+
+    def test_work_goes_on_after_the_limit(self):
+        job = self.go("LIMIT")
+        self.end(job)
+        core.reply(job, "Go on", ignore_limit=True)
+        out = self.end(job)
+        self.assertEqual((out["status"], out["fix_rounds_used"]), ("ready", 0))
+        self.assertIsNone(limits.blocked_until("antigravity"))  # success clears the memory of the limit
+
+    def test_claude_worker_gets_no_connectors(self):
+        self.assertIn("--strict-mcp-config", agents.build_command("claude", 5))
+        with mock.patch.dict(os.environ, {"VOLLEY_CLAUDE_MCP": "1"}):
+            self.assertNotIn("--strict-mcp-config", agents.build_command("claude", 5))
+
+    def test_limit_wording(self):
+        self.assertEqual(limits.reset_in("Resets in 1d2h3m4s."), 93784)
+        for text in ("I built the page. It shows when a quota is reached.", "Quota reached is now a status in app.py.", "", None):
+            self.assertIsNone(limits.from_reply(text), text)
+        self.assertTrue(limits.from_reply("\u26a0 Third-party quota reached. Resets in 14s."))
+        self.assertTrue(limits.from_error("claude", "You've hit your session limit \u00b7 resets 1:10pm (Australia/Sydney)"))
+        self.assertIsNone(limits.from_error("claude", "API Error: overloaded"))
+
+    def test_antigravity_commands(self):
+        out = self.end(self.go("COMMAND", command="/goal"))
+        self.assertEqual((out["status"], out.get("warnings")), ("ready", None))
+        self.assertIn("+/goal Read the file .volley/task.md", Path(out["patch"]).read_text(encoding="utf-8"))
+        self.assertIn("/boost", self.end(self.go("COMMAND", command="boost"))["warnings"][0])  # not on offer
+        for to, command in (("claude", "goal"), ("antigravity", "schedule"), ("antigravity", "trader-broker")):
+            with self.assertRaisesRegex(core.VolleyError, "command must be"):
+                self.go("x", to, command=command)
+
+    def test_health(self):
+        for quiet, steps, minutes, expected in ((5, 3, 9, "working"), (5, 0, 2, "starting"), (200, 3, 9, "quiet"), (700, 3, 20, "stuck")):
+            out = {"seconds_since_output": quiet, "steps": steps, "minutes": minutes}
+            self.assertEqual(core._health({"status": "running"}, out)[0], expected)
+        self.assertEqual(core._health({"status": "checking"}, {"seconds_since_output": 999})[0], "checking")
+
+    def test_waiting_ends_early_when_the_agent_is_stuck(self):
+        job = self.go("SLEEP")
+        with mock.patch.object(core, "STUCK_AFTER", 1):
+            began = time.time()
+            self.assertEqual(core.wait(job, 60)["health"], "stuck")
+            self.assertLess(time.time() - began, 30)
+        core.cancel(job)
 
     def test_question_and_answer(self):
         job = self.go("ASK")
@@ -93,11 +269,36 @@ class Case(unittest.TestCase):
         self.assertEqual((out["status"], out["fix_rounds_used"]), ("ready", 0))
 
     def test_scope_blocked_and_empty(self):
+        self.with_print_mode()
         self.assertEqual(self.end(self.go("STRAY", allowed_paths=["app/"]))["status"], "out_of_scope")
         out = self.end(self.go("BLOCKED"))
         self.assertIn("Blocked actions: run_command", out["warnings"])
         self.assertEqual(self.end(self.go("NOTHING"))["status"], "no_changes")
         self.assertIn("nothing has been verified", " ".join(self.end(self.go("x", checks=[]))["warnings"]))
+
+    def test_denied_command_that_agy_reports_as_success(self):
+        self.with_print_mode()
+        out = self.end(self.go("DENIED"))  # the shape seen with a real agy on Windows
+        self.assertEqual(out["status"], "no_changes")
+        self.assertIn("Blocked actions: command", out["warnings"])
+
+    def test_only_antigravity_is_told_not_to_run_commands(self):
+        for to, told in (("antigravity", True), ("claude", False)):
+            job = self.go("Build", to)
+            task = (core.home() / "worktrees" / job / ".volley/task.md").read_text(encoding="utf-8")
+            self.assertEqual("Do not run shell commands" in task, told)
+            self.end(job)
+
+    def test_wait_without_a_job_uses_the_newest(self):
+        self.end(self.go("Build"))
+        job = self.go("Build")
+        with mock.patch("builtins.print") as shown:
+            self.assertEqual(cli.main(["wait"]), 0)
+        self.assertEqual(json.loads(shown.call_args[0][0])["job_id"], job)
+
+    def test_doctor_shows_the_message_not_the_json(self):
+        self.assertEqual(agents.answer('{"usage": {"n": 1}, "result": "Not logged in"}'), "Not logged in")
+        self.assertEqual(agents.answer("plain"), "plain")
 
     def test_status_then_cancel_kills_children(self):
         job = self.go("SLEEP")
@@ -119,9 +320,32 @@ class Case(unittest.TestCase):
         self.end(job)
         (self.repo / "app").mkdir()
         (self.repo / "app/page.txt").write_text("mine")
-        with self.assertRaisesRegex(core.VolleyError, "nothing was changed"):
-            core.accept(job)
+        out = core.accept(job)
+        self.assertEqual((out["status"], out["files"]), ("conflict", ["app/page.txt"]))
         self.assertEqual((self.repo / "app/page.txt").read_text(), "mine")
+        draft = (Path(out["drafts"]) / "app/page.txt").read_text(encoding="utf-8")
+        self.assertIn("mine", draft)
+        self.assertIn("good", draft)
+
+    def test_both_edit_the_same_file(self):
+        page = self.repo / "both.txt"
+        page.write_text("".join("line %d\n" % n for n in range(20)))
+        (self.repo / "old.txt").write_text("x")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "second")
+        page.write_text(page.read_text().replace("line 10\n", "not committed\n"))
+        self.git("add", "both.txt")
+        index = self.git("diff", "--cached")
+        job = self.go("SHARED")  # changes the last line, deletes old.txt
+        page.write_text(page.read_text().replace("line 0\n", "lead was here\n"))  # meanwhile, the lead edits it too
+        self.assertEqual(self.end(job)["status"], "ready")
+        self.assertIn("Run the checks again", core.accept(job)["next"])
+        text = page.read_text()
+        for part in ("lead was here", "not committed", "worker was here"):
+            self.assertIn(part, text)
+        self.assertFalse((self.repo / "old.txt").exists())
+        self.assertEqual(self.git("diff", "--cached"), index)  # what the user staged stays as it was
+        self.assertEqual(self.git("log", "--oneline").count("\n"), 1)  # no commit was made
 
     def test_no_delegation_loops(self):
         with mock.patch.dict(os.environ, {"VOLLEY_WORKER": "1"}):
@@ -139,6 +363,113 @@ class Case(unittest.TestCase):
             self.assertEqual(cli.setup("antigravity"), 1)
             self.assertEqual(path.read_text(), "{ // comment\n}")
 
+    def test_personal_rules_are_added_updated_and_removed(self):
+        home = Path(self.tmp.name) / "user"
+        mine = home / ".claude/CLAUDE.md"
+        mine.parent.mkdir(parents=True)
+        for original in (b"# Mine\r\nBe brief.\r\n", "# Mine\nनमस्ते\n".encode(), b""):
+            with self.subTest(original=original), mock.patch.object(Path, "home", return_value=home), \
+                    mock.patch.dict(os.environ), mock.patch("builtins.print"), mock.patch("sys.stdin") as stdin:
+                os.environ.pop("CLAUDE_CONFIG_DIR", None)
+                mine.write_bytes(original)
+                stdin.isatty.return_value = True
+                with mock.patch("builtins.input", return_value="n"):
+                    cli.set_auto(cli.APPS, None)
+                self.assertEqual(mine.read_bytes(), original)  # no means no
+                with mock.patch("builtins.input", return_value="") as asked:
+                    cli.set_auto(cli.APPS, None)
+                    once = mine.read_bytes()
+                    cli.set_auto(cli.APPS, None)  # running setup again neither asks nor duplicates
+                self.assertEqual(asked.call_count, 1)
+                self.assertEqual(mine.read_bytes(), once)
+                self.assertTrue(once.startswith(original))
+                self.assertIn(b"to Antigravity", once)
+                self.assertIn("to Claude", (home / ".gemini/GEMINI.md").read_text(encoding="utf-8"))
+                cli.set_auto(cli.APPS, False)
+                self.assertEqual(mine.read_bytes(), original)
+
+    def test_setup_without_a_terminal_does_not_edit_personal_files(self):
+        home = Path(self.tmp.name) / "user"
+        with mock.patch.object(Path, "home", return_value=home), mock.patch("builtins.print"), mock.patch("sys.stdin") as stdin:
+            stdin.isatty.return_value = False
+            cli.set_auto(cli.APPS, None)
+        self.assertFalse(home.exists())
+
+    def test_project_rules(self):
+        (self.repo / "CLAUDE.md").write_text("# Ours")
+        (self.repo / "AGENTS.md").write_text("# Team\n\nUse tabs.\n")
+        out = rules.project_rule(str(self.repo), "- Keep src/orders with Claude.")
+        self.assertEqual(out["changed_files"], ["AGENTS.md", "CLAUDE.md"])
+        rules.project_rule(str(self.repo), "UI goes to Antigravity.")
+        out = rules.project_rule(str(self.repo), "UI goes to Antigravity.")
+        self.assertEqual((len(out["rules"]), out["changed_files"]), (2, []))
+        self.assertEqual((self.repo / "CLAUDE.md").read_text(), "# Ours\n\n@AGENTS.md\n")
+        text = (self.repo / "AGENTS.md").read_text()
+        self.assertTrue(text.startswith("# Team\n\nUse tabs.\n\n<!-- agentvolley:begin"), text)
+        for rule in out["rules"]:
+            rules.project_rule(str(self.repo), rule, forget=True)
+        self.assertEqual((self.repo / "AGENTS.md").read_text(), "# Team\n\nUse tabs.\n")
+        for bad in ("", "x --> y", "x" * 301):
+            with self.assertRaises(core.VolleyError):
+                rules.project_rule(str(self.repo), bad)
+        with mock.patch.dict(os.environ, {"VOLLEY_WORKER": "1"}), self.assertRaises(core.VolleyError):
+            rules.project_rule(str(self.repo), "x")
+
+    def test_setup_covers_every_claude_desktop_file(self):
+        base = Path(self.tmp.name)
+        new, old = base / "Claude-Data/claude_abc", base / "Packages/Claude_abc/LocalCache/Roaming/Claude"
+        for folder in (new, old):
+            folder.mkdir(parents=True)
+            (folder / "claude_desktop_config.json").write_text('{"mcpServers": {"pi": {"command": "x", "env": {"KEY": "secret"}}}}')
+        with mock.patch.object(sys, "platform", "win32"), mock.patch("builtins.print"), \
+                mock.patch.dict(os.environ, {"LOCALAPPDATA": str(base), "APPDATA": str(base / "Roaming")}):
+            paths = cli.config_paths("claude-desktop")
+            self.assertEqual([p.parent for p in paths], [new, old])
+            self.assertEqual(cli.connection(paths[0]), "NOT CONNECTED; other servers: pi")
+            self.assertEqual(cli.setup("claude-desktop"), 0)
+            for path in paths:
+                self.assertEqual(cli.connection(path), "connected; other servers: pi")
+
+    def test_setup_project(self):
+        (self.repo / "CLAUDE.md").write_text("# Ours\n")
+        folder = self.repo / "web"
+        folder.mkdir()
+        with mock.patch.object(Path, "cwd", return_value=folder), mock.patch("builtins.print"), \
+                mock.patch("sys.stdin") as stdin, mock.patch.object(cli, "setup_all") as everywhere:
+            stdin.isatty.return_value = True
+            with mock.patch("builtins.input", return_value=""):  # Enter alone is a no here
+                self.assertEqual(cli.main(["setup", "--project"]), 1)
+            self.assertFalse((self.repo / "AGENTS.md").exists())
+            self.assertEqual(cli.main(["setup", "--project", "--yes"]), 0)
+            text = (self.repo / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertEqual(cli.main(["setup", "--project", "--yes"]), 0)  # twice changes nothing
+            self.assertEqual((self.repo / "AGENTS.md").read_text(encoding="utf-8"), text)
+            self.assertEqual((self.repo / "CLAUDE.md").read_text(), "# Ours\n\n@AGENTS.md\n")
+            self.assertEqual(cli.main(["setup", "--project", "--remove"]), 0)
+            self.assertEqual((self.repo / "AGENTS.md").read_text(), "")
+            everywhere.assert_not_called()  # the personal setup is left alone
+
+    def test_setup_warns_in_a_project_environment(self):
+        venv = Path(self.tmp.name) / "venv"
+        venv.mkdir()
+        with mock.patch.object(sys, "prefix", str(venv)), mock.patch.object(sys, "base_prefix", "/usr"), \
+                mock.patch("builtins.print"), mock.patch("sys.stdin") as stdin, \
+                mock.patch.object(cli, "setup_all", return_value=0) as everywhere:
+            stdin.isatty.return_value = False
+            self.assertEqual(cli.main(["setup"]), 1)
+            everywhere.assert_not_called()
+            (venv / "uv-receipt.toml").touch()  # `uv tool install` looks after its own environment
+            self.assertEqual(cli.main(["setup"]), 0)
+            everywhere.assert_called_once()
+
+    def test_setup_remove(self):
+        path = Path(self.tmp.name) / "c.json"
+        path.write_text('{"mcpServers": {"other": {"command": "x"}}}')
+        with mock.patch.object(cli, "config_path", return_value=path), mock.patch("builtins.print"):
+            cli.setup("antigravity")
+            cli.setup("antigravity", remove=True)
+        self.assertEqual(json.loads(path.read_text()), {"mcpServers": {"other": {"command": "x"}}})
+
     def test_mcp_end_to_end(self):
         env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))
         proc = subprocess.Popen([sys.executable, "-m", "agentvolley", "mcp", "--as", "antigravity"], env=env,
@@ -151,7 +482,9 @@ class Case(unittest.TestCase):
 
         try:
             self.assertIn("instructions", ask("initialize", protocolVersion="2025-06-18"))
-            self.assertEqual(len(ask("tools/list")["tools"]), 8)
+            listed = {t["name"]: t["description"] for t in ask("tools/list")["tools"]}
+            self.assertEqual(len(listed), 10)
+            self.assertIn("Hand a coding task to Claude", listed["volley_start"])  # enough to be found without a hint
             out = ask("tools/call", name="volley_start", arguments={"repo": str(self.repo), "goal": "Build", "checks": [CHECK]})
             job = json.loads(out["content"][0]["text"])
             self.assertEqual(job["to"], "claude")  # Antigravity's default partner
