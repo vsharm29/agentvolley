@@ -14,6 +14,10 @@ Antigravity asked to do something that is not approved, and AgentVolley refused.
 
 If a task really needs commands, approve specific ones under `permissions.allow` in `~/.gemini/antigravity-cli/settings.json`, then set `VOLLEY_AGY_COMMANDS=1`. Avoid approving everything.
 
+## AgentVolley disappeared from the apps
+
+It was probably installed in a virtual environment that has been deleted or moved. Install it with `pipx` or `uv tool`, then run `volley setup` again.
+
 ## "Not logged in"
 
 Run `claude` or `agy` once in a terminal and sign in. The desktop apps have their own sign-in, so being signed in there is not enough.

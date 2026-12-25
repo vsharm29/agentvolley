@@ -77,6 +77,31 @@ def set_personal(app, on):
     return path
 
 
+PROJECT_DEFAULTS = (
+    "If the agentvolley tools are available, the other agent (Claude or Antigravity) may take self-contained parts of "
+    "larger tasks: pages, tests, boilerplate, bulk edits. Say when you do this.",
+    "Do small tasks yourself, and keep architecture, security and risky business logic with the agent the user talks to.",
+)
+LINK = re.compile(r"@(\./)?AGENTS\.md\b")
+
+
+def project_root(folder):
+    try:
+        return Path(git(folder, "rev-parse", "--show-toplevel"))
+    except VolleyError:
+        raise VolleyError("%s is not inside a Git repository. Open your project folder first." % folder) from None
+
+
+def project_files(root):
+    """The files that saving rules in this project would change."""
+    claude = root / "CLAUDE.md"
+    return [root / "AGENTS.md"] + ([] if LINK.search(_read(claude)) or claude.is_symlink() else [claude])
+
+
+def clear_project(root):
+    return _put(root / "AGENTS.md", None, PROJECT_BEGIN)
+
+
 def project_rule(repo, rule, forget=False):
     """Save or drop one rule in the project's AGENTS.md, and make sure Claude Code reads that file."""
     if os.environ.get("VOLLEY_WORKER"):
@@ -87,7 +112,7 @@ def project_rule(repo, rule, forget=False):
     where = Path(repo).expanduser()
     if not where.is_absolute() or not where.is_dir():
         raise VolleyError("repo must be the absolute path of an existing folder")
-    root = Path(git(where, "rev-parse", "--show-toplevel"))
+    root = project_root(where)
     path = root / "AGENTS.md"
     found = BLOCK.search(_read(path).replace("\r\n", "\n"))
     rules = re.findall(r"^- (.+)$", found.group(1), re.M) if found else []
@@ -101,7 +126,7 @@ def project_rule(repo, rule, forget=False):
     changed = ["AGENTS.md"] if _put(path, body, PROJECT_BEGIN) else []
     claude = root / "CLAUDE.md"
     text = _read(claude)
-    if rules and not re.search(r"@(\./)?AGENTS\.md\b", text) and not claude.is_symlink():
+    if rules and not LINK.search(text) and not claude.is_symlink():
         eol = "\r\n" if "\r\n" in text else "\n"
         claude.write_bytes((text + (eol if text and not text.endswith("\n") else "") + (eol if text else "")
                             + "@AGENTS.md" + eol).encode("utf-8"))

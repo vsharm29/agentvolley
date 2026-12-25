@@ -40,6 +40,47 @@ def installed(app):
     return config_path(app).parent.is_dir()
 
 
+def confirm(question, yes, default=False):
+    if yes:
+        return True
+    if not sys.stdin.isatty():
+        print("Nothing was changed. Add --yes to go ahead without being asked.")
+        return False
+    answer = input("%s [%s] " % (question, "Y/n" if default else "y/N")).strip().lower()
+    return answer in ("y", "yes") or (default and not answer)
+
+
+def in_project_venv():
+    """True in a virtual environment that may be deleted, false for pipx and `uv tool`, which own theirs."""
+    prefix = Path(sys.prefix)
+    return sys.prefix != sys.base_prefix and not any(
+        (prefix / name).exists() for name in ("pipx_metadata.json", "uv-receipt.toml"))
+
+
+VENV = """AgentVolley is installed in a virtual environment:
+  %s
+Your apps would use that copy in every project, and stop working with it once this folder is deleted.
+Better: leave this environment, install it once for your computer, and run setup again:
+  pipx install git+https://github.com/vsharm29/agentvolley
+  volley setup
+"""
+
+
+def setup_project(folder, remove, yes):
+    root = rules.project_root(folder)
+    if remove:
+        print("Removed our section from %s" % (root / "AGENTS.md") if rules.clear_project(root) else "Nothing to remove.")
+        return 0
+    print("This adds delegation rules to this project only:\n" + "\n".join("  %s" % f for f in rules.project_files(root)))
+    print("If these files are in Git, your team gets the rules once you commit them.")
+    if not confirm("Go ahead?", yes):
+        return 1
+    changed = [name for rule in rules.PROJECT_DEFAULTS for name in rules.project_rule(str(root), rule)["changed_files"]]
+    print("Changed: %s" % ", ".join(sorted(set(changed))) if changed else "Already set up.")
+    print("Not committed. Each person also runs `volley setup` once on their own computer.")
+    return 0
+
+
 QUESTION = """
 Let Claude and Antigravity delegate to each other on their own when it helps?
 This adds a short, marked section to your personal instruction files:
@@ -243,7 +284,9 @@ def main(argv=None):
     group = p.add_mutually_exclusive_group()
     group.add_argument("--auto", action="store_true", default=None, help="let the agents delegate on their own, without asking you now")
     group.add_argument("--no-auto", dest="auto", action="store_false", help="take that permission back")
-    group.add_argument("--remove", action="store_true", help="undo everything setup did")
+    p.add_argument("--remove", action="store_true", help="undo what setup did")
+    p.add_argument("--project", action="store_true", help="only add rules to the project you are in")
+    p.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     p = sub.add_parser("doctor", help="check the installation")
     p.add_argument("--live", action="store_true")
     a = parser.parse_args(argv)
@@ -253,11 +296,19 @@ def main(argv=None):
         if a.cmd == "mcp":
             return mcp.serve(a.me)
         if a.cmd == "setup":
+            if a.project:
+                if a.app or a.auto is not None:
+                    parser.error("--project cannot be combined with an app, --auto or --no-auto")
+                return setup_project(Path.cwd(), a.remove, a.yes)
             if a.remove:
                 return setup(a.app, remove=True) if a.app else remove_all()
             if a.auto is False:
                 set_auto([a.app] if a.app else APPS, False)
                 return 0
+            if in_project_venv():
+                print(VENV % sys.prefix)
+                if not confirm("Use this copy anyway?", a.yes):
+                    return 1
             if not a.app:
                 return setup_all(a.auto)
             code = setup(a.app)

@@ -334,6 +334,38 @@ class Case(unittest.TestCase):
         with mock.patch.dict(os.environ, {"VOLLEY_WORKER": "1"}), self.assertRaises(core.VolleyError):
             rules.project_rule(str(self.repo), "x")
 
+    def test_setup_project(self):
+        (self.repo / "CLAUDE.md").write_text("# Ours\n")
+        folder = self.repo / "web"
+        folder.mkdir()
+        with mock.patch.object(Path, "cwd", return_value=folder), mock.patch("builtins.print"), \
+                mock.patch("sys.stdin") as stdin, mock.patch.object(cli, "setup_all") as everywhere:
+            stdin.isatty.return_value = True
+            with mock.patch("builtins.input", return_value=""):  # Enter alone is a no here
+                self.assertEqual(cli.main(["setup", "--project"]), 1)
+            self.assertFalse((self.repo / "AGENTS.md").exists())
+            self.assertEqual(cli.main(["setup", "--project", "--yes"]), 0)
+            text = (self.repo / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertEqual(cli.main(["setup", "--project", "--yes"]), 0)  # twice changes nothing
+            self.assertEqual((self.repo / "AGENTS.md").read_text(encoding="utf-8"), text)
+            self.assertEqual((self.repo / "CLAUDE.md").read_text(), "# Ours\n\n@AGENTS.md\n")
+            self.assertEqual(cli.main(["setup", "--project", "--remove"]), 0)
+            self.assertEqual((self.repo / "AGENTS.md").read_text(), "")
+            everywhere.assert_not_called()  # the personal setup is left alone
+
+    def test_setup_warns_in_a_project_environment(self):
+        venv = Path(self.tmp.name) / "venv"
+        venv.mkdir()
+        with mock.patch.object(sys, "prefix", str(venv)), mock.patch.object(sys, "base_prefix", "/usr"), \
+                mock.patch("builtins.print"), mock.patch("sys.stdin") as stdin, \
+                mock.patch.object(cli, "setup_all", return_value=0) as everywhere:
+            stdin.isatty.return_value = False
+            self.assertEqual(cli.main(["setup"]), 1)
+            everywhere.assert_not_called()
+            (venv / "uv-receipt.toml").touch()  # `uv tool install` looks after its own environment
+            self.assertEqual(cli.main(["setup"]), 0)
+            everywhere.assert_called_once()
+
     def test_setup_remove(self):
         path = Path(self.tmp.name) / "c.json"
         path.write_text('{"mcpServers": {"other": {"command": "x"}}}')

@@ -20,11 +20,13 @@ You tell one agent: *"Ask Antigravity to build the dashboard page, and verify it
 You need Python 3.10+, Git, and the [`claude`](https://code.claude.com/docs) and [`agy`](https://antigravity.google/docs/cli/headless/) command-line tools, each signed in once.
 
 ```bash
-pip install git+https://github.com/vsharm29/agentvolley
+pipx install git+https://github.com/vsharm29/agentvolley    # or: uv tool install git+https://...
 volley setup
 ```
 
-`volley setup` connects every Claude and Antigravity app it finds. Quit and reopen them. That is the last command you need: from now on you just ask, in any Git project:
+`volley setup` connects every Claude and Antigravity app it finds. Quit and reopen them. Install it once per computer, not in your project: it works with projects in any language. Plain `pip install` outside a virtual environment is fine too.
+
+That is the last command you need: from now on you just ask, in any Git project:
 
 > Use AgentVolley to have Antigravity add a dark mode toggle. Only `src/ui` may change. Check it with `npm ci && npm test`.
 
@@ -98,6 +100,7 @@ The agents do all of this for you. The commands are for looking under the hood.
 | Command | Purpose |
 |---|---|
 | `volley setup` / `volley doctor --live` | Connect the apps, or test both agents |
+| `volley setup --project` | Add delegation rules to the project you are in, for the whole team |
 | `volley setup --no-auto` / `--remove` | Stop delegating unasked, or undo everything setup did |
 | `volley start <agent> "<goal>" --allow PATH --check CMD` | Give a task to `antigravity` or `claude` |
 | `volley review <agent> "<focus>" --since COMMIT` | Get a second opinion on your current changes |
