@@ -135,6 +135,47 @@ class Round:
         code = 0 if chat and reader.ok else proc.returncode
         return code, reader, errors.read_text(encoding="utf-8", errors="replace").strip()
 
+    def move_files(self):
+        """Delete and rename what the worker listed. Antigravity has no tool for that. Returns the lines left undone."""
+        tree, undone = Path(self.job["tree"]).resolve(), []
+
+        def inside(name):
+            name = name.strip().strip("`").replace("\\", "/")
+            path = tree / name
+            if not name or Path(name).is_absolute() or ".." in Path(name).parts or {".git", ".volley"} & set(core.plain_parts(name)):
+                return None
+            return path if path.parent.resolve().is_relative_to(tree) else None
+
+        for line in (read_note(tree, "moves.txt", 20000) or "").splitlines():
+            line = re.sub(r"^[-*]\s+", "", line.strip())
+            if not line:
+                continue
+            old, arrow, new = line.partition(" -> ")
+            old, new = inside(old), inside(new) if arrow else None
+            if not old or arrow and (not new or new.exists()) or not (old.is_file() or old.is_symlink()):
+                if not (old and not arrow and not old.exists()):  # already gone is fine
+                    undone.append(line[:200])
+            elif arrow:
+                new.parent.mkdir(parents=True, exist_ok=True)
+                old.rename(new)
+            else:
+                old.unlink()
+        return undone
+
+    def absent(self, checks):
+        """The ignored files that explain the failed checks, if they explain every one of them."""
+        found = set()
+        for check in checks:
+            if check["passed"]:
+                continue
+            text = check["output_tail"].replace("\\", "/")
+            names = [n for n in self.job.get("missing") or []
+                     if re.search(r"(?<![\w.-])" + re.escape(n.rstrip("/")) + (r"/+" if n.endswith("/") else r"(?![\w-])"), text)]
+            if not names:
+                return []
+            found.update(names)
+        return sorted(found)
+
     def snapshot(self):
         """Save the patch before checks run, so build output never gets in."""
         tree, base = self.job["tree"], self.job["base"]
@@ -175,11 +216,14 @@ class Round:
         warnings = []
         if self.stop == "canceled":
             return self.finish("canceled")
+        undone = self.move_files() if self.job.get("kind") != "review" else []
+        if undone:
+            warnings.append("Could not delete or rename: " + "; ".join(undone[:10]))
         files = self.snapshot()
         summary = read_note(self.job["tree"], "result.md", 3000) or (str(reader.final)[:3000] if reader.final else None)
         if self.stop:
             return self.finish(self.stop, files=files, summary=summary,
-                               problems=["Stopped after %d minutes." % self.job["timeout_minutes"]])
+                               problems=["Stopped at the time limit (%d min)." % self.job["timeout_minutes"]])
         limit = limits.from_reply(reader.final) if self.job["to"] == "antigravity" else None
         if code or not reader.ok:
             limit = limit or reader.limit or limits.from_error(self.job["to"], reader.error) \
@@ -229,8 +273,9 @@ class Round:
             return self.finish(self.stop, files=files, checks=checks, problems=["Stopped while running checks."])
         if not checks:
             warnings.append("No checks were given, so nothing has been verified.")
-        self.finish("ready" if all(c["passed"] for c in checks) else "checks_failed",
-                    files=files, summary=summary, checks=checks, warnings=warnings)
+        passed = all(c["passed"] for c in checks)
+        self.finish("ready" if passed else "checks_failed", files=files, summary=summary,
+                    absent=[] if passed else self.absent(checks), checks=checks, warnings=warnings)
 
 
 def main():

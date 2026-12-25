@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 
 from . import __version__
+from .core import plain_parts
 
 FILE_ACTIONS = ("read", "search", "edit", "delete", "move")
 
@@ -21,8 +22,8 @@ def inside(path, folder):
     path = Path(re.sub(r"^/(?=[A-Za-z]:)", "", path) if os.name == "nt" else path)  # agy also writes /C:/folder
     if not path.is_absolute():
         path = Path(folder) / path
-    path, folder = os.path.normcase(path.resolve()), os.path.normcase(Path(folder).resolve())
-    return path.startswith(folder + os.sep) and ".git" not in Path(path[len(folder) + 1:]).parts
+    path, folder = path.resolve(), Path(folder).resolve()
+    return path != folder and path.is_relative_to(folder) and ".git" not in plain_parts(path.relative_to(folder))
 
 
 class Client:

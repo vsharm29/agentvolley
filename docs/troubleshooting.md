@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start with `volley doctor`. It shows what is installed, signed in and connected. `volley doctor --live` also sends one tiny message to each agent.
+Start with `volley doctor`. It shows what is installed, signed in and connected. `volley doctor --live` also sends one tiny message to each agent, and `--verbose` shows files and paths.
 
 ## Antigravity shows no progress for several minutes
 
@@ -14,9 +14,17 @@ Antigravity asked to do something that is not approved, and AgentVolley refused.
 
 If a task really needs commands, approve specific ones under `permissions.allow` in `~/.gemini/antigravity-cli/settings.json`, then set `VOLLEY_AGY_COMMANDS=1`. Avoid approving everything.
 
+## Antigravity does not answer while the other agent works
+
+It puts your message in a queue until the background task ends. Press the arrow next to the queued message to get an answer at once.
+
+## A check fails although the code is right
+
+The worker's copy does not have files that Git ignores (data, settings, installed packages). If a check needs one, the result says that it may be a false alarm. Let the check create or install what it needs (`npm ci && npm test`), or ask the agent to run it in your project.
+
 ## The app does not know AgentVolley
 
-Run `volley doctor` and look at *Connections*. If it says `NOT CONNECTED`, quit the app completely, run `volley setup`, and then open it again. Claude Desktop can overwrite its settings file while it is running.
+Run `volley doctor` and look at *Apps*. If it says *Not connected*, quit the app completely, run `volley setup`, and then open it again. Claude Desktop can overwrite its settings file while it is running.
 
 If an agent starts to control the mouse or another app instead of using the `volley_` tools, stop it: the tools are not connected in that chat.
 

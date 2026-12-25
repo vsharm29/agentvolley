@@ -11,6 +11,7 @@ description: Delegate a self-contained coding task to Antigravity in the backgro
 4. **Review.** Call `volley_result` and read the patch. Do not read the event log unless something is unclear. The worker's summary is a claim, not proof.
 5. **Decide again.**
    - Good: `volley_accept`. This combines the work with the project folder and does not commit. Run the checks again if you changed things meanwhile. On `conflict`, combine both versions yourself.
+   - `checks_failed`, reported as a possible false alarm: read the patch, then accept with a `reason` and run the check in the project.
    - Needs work: `volley_reply` with specific fixes.
    - `needs_input`: answer with `volley_reply`, or ask the user if you do not know.
    - `dispute`: weigh the evidence. Change your mind if it is right.

@@ -16,7 +16,10 @@ INSTRUCTIONS = """AgentVolley hands a whole coding task to another agent, which 
   once: "Should I remember this for this project?" After a yes, call volley_remember. Never call it without that yes.
 - To have work checked rather than done, use volley_review. Use it when the user or the project rules ask for a second opinion.
 - Always pass allowed_paths and checks. The checks are run by AgentVolley, not by the worker.
-- The worktree is a fresh checkout without installed dependencies, so a check may need to install them first (npm ci && npm test).
+- The worktree is a fresh checkout. Files that Git ignores are not in it (data, settings, installed dependencies). If the
+  worker needs to know what is in one, put it in `goal`, but never passwords or keys. A check that fails only for want of
+  such a file is reported as a possible false alarm: read the patch, and accept it with a reason if the work is right.
+- For the same reason a check may need to install them first (npm ci && npm test).
 - After volley_start, carry on with your own work. Do not poll in a loop.
 - If your app wakes you when a background shell command ends, run `volley wait JOB_ID` that way. You may then end your reply.
 - Otherwise nothing can wake you once your reply ends. Finish your own work, then keep calling volley_wait and end
@@ -89,16 +92,20 @@ def tools(me):
         _tool("volley_reply", "Answer a question, ask for fixes or dispute a review, in the same conversation.",
               dict(job, message={"type": "string"}, user_decision={
                   "type": "string", "description": "Only for needs_human: what the user decided, in their words."},
+                  timeout_minutes={"type": "integer", "minimum": 1, "maximum": 240,
+                                   "description": "New time limit. After timed_out the default is twice the old one"},
                   ignore_limit={"type": "boolean", "description": "Only if the user says a reported usage limit is gone"}), ["job_id"]),
         _tool("volley_accept", "Combine verified work with the project folder. Does not commit.",
-              dict(job, partial={"type": "boolean", "description": "Take unfinished work after limit_reached, timed_out or failed"}), ["job_id"]),
+              dict(job, partial={"type": "boolean", "description": "Take unfinished work after limit_reached, timed_out or failed"},
+                   reason={"type": "string", "description": "Only when the result says a failed check may be a false alarm: why the "
+                                                            "work is right. The user sees it."}), ["job_id"]),
         _tool("volley_cancel", "Stop a job and discard its work.", job, ["job_id"]),
         _tool("volley_remember", "Save a delegation rule in the project's AGENTS.md, so both agents follow it in every session. "
               "Only after the user agreed to save it.",
               {"repo": {"type": "string", "description": "Absolute path of the git repository"},
                "rule": {"type": "string", "description": "One plain sentence, e.g. Keep src/orders with Claude."},
                "forget": {"type": "boolean", "description": "Remove this rule instead", "default": False}}, ["repo", "rule"]),
-        _tool("volley_list", "Recent jobs.", {}, [], True),
+        _tool("volley_list", "The 8 newest jobs, of all projects.", {}, [], True),
     ]
 
 
@@ -110,16 +117,17 @@ def call(me, name, args):
     if name == "volley_wait":
         return core.wait(args["job_id"], max(1, min(int(args.get("seconds", 45)), 45)))
     if name == "volley_accept":
-        return core.accept(args["job_id"], partial=bool(args.get("partial")))  # force is for humans, on the command line
+        return core.accept(args["job_id"], partial=bool(args.get("partial")), reason=args.get("reason"))  # force is for humans, on the command line
     if name == "volley_remember":
         return rules.project_rule(args["repo"], args["rule"], bool(args.get("forget")))
     if name == "volley_reply":
-        return core.reply(args["job_id"], args.get("message"), args.get("user_decision"), bool(args.get("ignore_limit")))
+        return core.reply(args["job_id"], args.get("message"), args.get("user_decision"), bool(args.get("ignore_limit")),
+                          args.get("timeout_minutes"))
     simple = {"volley_status": core.status, "volley_result": core.result, "volley_cancel": core.cancel}
     if name in simple:
         return simple[name](args["job_id"])
     if name == "volley_list":
-        return {"jobs": core.list_jobs()}
+        return {"jobs": [dict(j, goal=j["goal"][:60]) for j in core.list_jobs(limit=8)]}
     raise core.VolleyError("Unknown tool: %s" % name)
 
 

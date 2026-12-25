@@ -18,6 +18,7 @@ The `agentvolley` tools can hand coding work to {other}, in the background.
 
 - In a larger task, give {other} the self-contained parts (pages, tests, boilerplate, bulk edits) without being asked, and say that you did.
 - Do small tasks yourself. Keep architecture, security and risky business logic yourself.
+- When the user states a lasting rule about who does what in a project, offer to save it with `volley_remember`. Do not write it to CLAUDE.md or GEMINI.md yourself: the other agent would not see it.
 - Rules in the project come before these. Without the `agentvolley` tools, or while carrying out a `.volley/task.md`, ignore this section.
 """
 
