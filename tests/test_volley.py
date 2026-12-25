@@ -14,7 +14,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
-from agentvolley import acp, agents, cli, core, limits, rules  # noqa: E402
+from agentvolley import acp, agents, cli, core, limits, log, mcp, rules  # noqa: E402
 
 FAKE = str(ROOT / "tests" / "fake_agent.py")
 CHECK = '"%s" check.py' % sys.executable
@@ -555,6 +555,110 @@ class Case(unittest.TestCase):
             self.assertEqual(cli.setup("claude-desktop"), 0)
             for path in paths:
                 self.assertEqual(cli.connection(path), "connected; other servers: pi")
+
+    def events(self):
+        return [json.loads(line) for path in sorted(log.folder().glob("*.jsonl"))
+                for line in path.read_text(encoding="utf-8").splitlines()]
+
+    def test_the_log_tells_the_story_but_not_the_content(self):
+        job = self.go("BROKEN secret-plan", sender="claude")
+        self.end(job)
+        core.reply(job, "Make it good, hush-hush")
+        self.end(job)
+        core.accept(job)
+        story = [(e["event"], e.get("status"), e["level"]) for e in self.events()]
+        self.assertEqual(story, [("handover", None, "info"), ("result", "checks_failed", "warning"), ("reply", "running", "info"),
+                                 ("result", "ready", "info"), ("accepted", "accepted", "info")])
+        first, failed = self.events()[:2]
+        self.assertEqual((first["from"], first["to"], first["project"], first["job"]), ("claude", "antigravity", "my repo", job))
+        self.assertEqual((failed["checks"], failed["checks_failed"], failed["files"]), (1, 1, 1))
+        self.assertRegex(first["time"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$")
+        text = json.dumps(self.events())
+        for private in ("secret-plan", "hush-hush", "page.txt", "check.py", str(self.repo.parent)):
+            self.assertNotIn(private, text)
+        only = log.handovers(log.read(1))
+        self.assertEqual([(j["status"], j["rounds"]) for j in only], [("accepted", 2)])
+
+    def test_the_log_shows_disagreements_limits_and_crashes(self):
+        job = self.go("CRASH")
+        for _ in range(core.MAX_FIX_ROUNDS):
+            self.end(job)
+            core.reply(job, "again")
+        self.end(job)
+        core.reply(job, "still wrong")
+        core.cancel(job)
+        seen = [(e["event"], e["level"]) for e in self.events()]
+        self.assertIn(("needs_human", "warning"), seen)
+        self.assertEqual((seen.count(("result", "error")), seen[-1]), (4, ("closed", "info")))
+        self.assertIn("quota", self.events()[1]["error"])
+        with mock.patch.object(core, "status", side_effect=ZeroDivisionError("oops")):
+            mcp.handle("claude", {"method": "tools/call", "params": {"name": "volley_status", "arguments": {"job_id": job}}})
+        last = self.events()[-1]
+        self.assertEqual((last["event"], last["level"], last["error"]), ("error", "error", "ZeroDivisionError: oops"))
+        self.assertIn("mcp.py:", last["at"])
+        mcp.handle("claude", {"method": "tools/call", "params": {"name": "volley_status", "arguments": {"job_id": "v-0"}}})
+        self.assertEqual(self.events()[-1]["event"], "refused")
+
+    def test_private_things_are_taken_out_of_error_messages(self):
+        with mock.patch.object(Path, "home", return_value=Path("/home/bobby")):
+            for text, clean in (
+                    (r"open C:\Users\bobby\a\x.json failed", "open <path>/x.json failed"),
+                    ("No such file: '/home/bobby/My Docs/x.json'", "No such file: '<path>/x.json'"),
+                    (r"in E:\work\shop\src\a.py", r"in <project>\src\a.py"),
+                    ("Bobby has key sk-ant-api03-abcdefgh and ghp_abcdefghijkl", "<user> has key <secret> and <secret>"),
+                    ("Authorization: Bearer abc.def-123, password=hunter2", "Authorization: Bearer <secret>, password=<secret>"),
+                    ("see https://claude.ai/code/help, 3/4 done", "see https://claude.ai/code/help, 3/4 done")):
+                with self.subTest(text=text):
+                    self.assertEqual(log.clean(text, r"E:\work\shop"), clean)
+
+    def test_the_log_starts_with_the_jobs_that_are_already_there(self):
+        with mock.patch.dict(os.environ, {"VOLLEY_LOG": "0"}):
+            job = self.go("Build")
+            self.end(job)
+        self.assertFalse(log.folder().exists())
+        for _ in range(2):  # once is enough
+            log.write("hello")
+        self.assertEqual([(e["event"], e.get("job")) for e in self.events()],
+                         [("handover", job), ("result", job), ("hello", None), ("hello", None)])
+
+    def test_old_log_files_are_deleted(self):
+        log.folder().mkdir(parents=True)
+        for month in range(1, 13):
+            (log.folder() / ("2020-%02d.jsonl" % month)).write_text("{}\nbroken")
+        (log.folder() / "mine.txt").write_text("keep")
+        log.write("hello")
+        self.assertEqual(len(list(log.folder().glob("*.jsonl"))), log.KEEP_MONTHS)
+        self.assertTrue((log.folder() / "2020-12.jsonl").exists() and (log.folder() / "mine.txt").exists())
+        self.assertEqual([e["event"] for e in log.read(1)], ["hello"])
+
+    def test_a_broken_log_never_stops_the_work(self):
+        core.home().mkdir(parents=True, exist_ok=True)
+        log.folder().write_text("in the way")
+        job = self.go("Build")
+        self.assertEqual(self.end(job)["status"], "ready")
+        self.assertEqual(core.accept(job)["status"], "accepted")
+
+    def test_parallel_jobs_do_not_mix_their_lines(self):
+        code = "from agentvolley import log\nfor i in range(200): log.write('x', number=i, text='y' * 300)"
+        env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))
+        log.folder().mkdir(parents=True)
+        procs = [subprocess.Popen([sys.executable, "-c", code], env=env) for _ in range(4)]
+        self.assertEqual([p.wait(60) for p in procs], [0] * 4)
+        self.assertEqual(len(self.events()), 800)
+
+    def test_logs_and_report_on_the_command_line(self):
+        self.assertIn("None yet.", self.overview("logs")[1])
+        self.end(self.go("BROKEN", sender="claude"))
+        code, text, _ = self.overview("logs")
+        self.assertEqual(code, 0)
+        self.assertRegex(text, r"Claude to Antigravity +my repo +checks failed")
+        self.assertIn("checks failed (1 of 1)", self.overview("logs", "--errors")[1])
+        code, text, _ = self.overview("report")
+        self.assertIn("| claude to antigravity | 1 | 0 | 0 |", text)
+        self.assertIn("Nothing was sent", text)
+        saved = next((core.home() / "reports").glob("*.md")).read_text(encoding="utf-8")
+        self.assertIn("project-1", saved)
+        self.assertNotIn("my repo", saved)
 
     def overview(self, *args):
         """What the user sees, with a home folder of its own."""

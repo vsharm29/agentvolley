@@ -20,6 +20,7 @@ AgentVolley lets Claude and Antigravity hand coding tasks and reviews to each ot
 - `src/agentvolley/cli.py`: `volley` CLI, including `setup` and `doctor`.
 - `src/agentvolley/core.py`: manages jobs (`start`, `review`, `status`, `wait`, `result`, `reply`, `cancel`, `accept`) using plain files and git worktrees.
 - `src/agentvolley/limits.py`: detects usage limits and stores reset times in `limits.json`.
+- `src/agentvolley/log.py`: history of handovers in monthly files, `volley logs` and `volley report`. Never log prompts, code or file contents.
 - `src/agentvolley/mcp.py`: minimal stdio MCP server exposing the `volley_*` tools.
 - `src/agentvolley/rules.py`: manages marked delegation-rule blocks in personal and project instruction files.
 - `src/agentvolley/runner.py`: detached process that runs one job round, snapshots changes, and runs checks.

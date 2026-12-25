@@ -65,6 +65,7 @@ The agents do all of this for you. The commands are for looking under the hood.
 
 | Command | Purpose |
 |---|---|
+| `volley logs` / `volley report` | See the history of handovers, or make a file for a bug report |
 | `volley setup` / `volley doctor --live` | Connect the apps, or test both agents |
 | `volley setup --project` | Add delegation rules to the project you are in, for the whole team |
 | `volley setup --no-auto` / `--remove` | Stop delegating unasked, or undo everything setup did |

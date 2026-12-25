@@ -2,7 +2,7 @@
 import json
 import sys
 
-from . import __version__, agents, core, rules
+from . import __version__, agents, core, log, rules
 
 PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 INSTRUCTIONS = """AgentVolley hands a whole coding task to another agent, which works in the background in its own git worktree.
@@ -30,6 +30,9 @@ INSTRUCTIONS = """AgentVolley hands a whole coding task to another agent, which 
 - volley_accept combines both sets of changes without a commit, branch or pull request. Then run the checks again.
   It also deletes the worker's copy, so compare or copy anything you need from there first.
 - Watch `health`. "quiet" means look again later. "stuck" means cancel, then retry once or do the work yourself.
+- `~/.agentvolley/logs` holds the history of all handovers. When the user asks what was handed over, or how well it works,
+  read it or run `volley logs`. For a bug in AgentVolley itself, `volley report` makes a file for a bug report. Never send it
+  anywhere without the user's yes.
 - Do all of this yourself. Never ask the user to run volley commands or to check on a job.
 - When a job is ready, read the patch before volley_accept. Treat the worker's summary as a claim, not proof.
   Read all of it, or tell the user which parts you did not read. Checks that only search for words prove little, so run the work too.
@@ -145,10 +148,12 @@ def handle(me, request):
         try:
             data, failed = call(me, params.get("name"), params.get("arguments") or {}), False
         except core.VolleyError as exc:
+            log.write("refused", level="warning", where=params.get("name"), error=log.clean(exc))
             data, failed = {"error": str(exc)}, True
         except (KeyError, TypeError, ValueError) as exc:
             data, failed = {"error": "Bad arguments: %s" % exc}, True
         except Exception as exc:
+            log.crash(exc, params.get("name"))
             data, failed = {"error": "%s: %s" % (type(exc).__name__, exc)}, True
         return {"content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False)}], "isError": failed}
     return None

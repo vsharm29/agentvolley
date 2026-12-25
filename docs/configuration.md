@@ -12,6 +12,7 @@ All are optional environment variables.
 | `VOLLEY_CLAUDE_CMD` | `claude` on PATH | Same, for Claude |
 | `VOLLEY_CLAUDE_MCP` | not set | Set to `1` to give a Claude worker your MCP servers and connectors. By default it gets none, which saves tokens and keeps mail and other accounts out of reach |
 | `VOLLEY_AGY_PRINT` | not set | Set to `1` to use `agy -p` instead of `agy acp`, for example with `agy` versions before 1.5 |
+| `VOLLEY_LOG` | not set | Set to `0` to keep no history of handovers |
 | `VOLLEY_AGY_COMMANDS` | not set | Set to `1` if you pre-approved commands in the `agy` settings. Otherwise Antigravity is told not to run any |
 
 ## Files
@@ -20,11 +21,19 @@ All are optional environment variables.
 |---|---|
 | `~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md` | If you agreed during setup: one marked section. A backup is made first |
 | `AGENTS.md`, `CLAUDE.md` in a project | If you asked an agent to remember a rule: one marked section, and a line that points Claude Code to it |
+| `~/.agentvolley/logs/YYYY-MM.jsonl` | The history of all handovers, one line per event. Kept for six months |
+| `~/.agentvolley/reports` | Files made by `volley report` |
 | `~/.agentvolley/jobs/<id>/state.json` | Current status |
 | `~/.agentvolley/jobs/<id>/events-N.jsonl` | Everything the agent reported in round N |
 | `~/.agentvolley/jobs/<id>/errors-N.log` | The agent's error output |
 | `~/.agentvolley/jobs/<id>/changes.patch` | The work to review |
 | `~/.agentvolley/worktrees/<id>` | The worker's copy of the repository |
+
+### The history of handovers
+
+Each line is JSON with `time`, `level` (`info`, `warning`, `error`) and `event`: `handover`, `result`, `reply`, `needs_human`, `accepted`, `conflict`, `closed`, `lost`, `refused`, or `error` for a mistake in AgentVolley itself. Results add the status, seconds, round, and the number of files and failed checks.
+
+It never holds prompts, code or file contents. Keys, e-mail addresses, folder names and your user name are taken out of error messages. The name of a file in an error message stays, because it helps to find the problem. Nothing is sent anywhere. `volley report` also replaces the names of your projects. Read a report before you share it, because no filter is perfect.
 
 Job folders are kept after a job ends. Delete old ones whenever you like.
 

@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import agents
+from . import agents, log
 
 ACTIVE = ("queued", "running", "checking")
 MAX_FIX_ROUNDS = 3  # then a person decides
@@ -217,6 +217,7 @@ def _create(root, base, task, job, notes=None):
     write_json(folder / "job.json", dict(job, id=job_id, repo=str(root), base=base, tree=str(tree), created=time.time()))
     write_json(folder / "state.json", {"status": "queued", "round": 0, "fixes": 0, "answers": 0,
                                        "heartbeat": time.time()})
+    log.job("handover", read_json(folder / "job.json"), command=job.get("command"))
     _launch(folder, tree, task, notes)
     return {"job_id": job_id, "status": "queued", "to": job["to"]}
 
@@ -344,6 +345,9 @@ def status(job_id):
     if state["status"] in ACTIVE and time.time() - state["heartbeat"] > LOST_AFTER:
         state["status"] = "lost"
         state["problems"] = ["The background runner stopped (computer restarted or slept?). See runner.log."]
+        if not (folder / "lost").exists():
+            (folder / "lost").touch()
+            log.job("lost", job, status="lost")
     out = {"job_id": job_id, "to": job["to"], "status": state["status"], "goal": job["goal"][:120],
            "minutes": round((state.get("finished", time.time()) - job["created"]) / 60, 1),
            "fix_rounds_used": state["fixes"]}
@@ -440,6 +444,7 @@ def reply(job_id, message=None, user_decision=None, ignore_limit=False, timeout_
             job["to"] + " (worker)" * same: state.get("dispute") or state.get("question") or state.get("summary")
             or "; ".join(state.get("problems") or []) or "(no answer)"})
         write_json(folder / "state.json", state)
+        log.job("needs_human", job, status="needs_human")
         return result(job_id)
     if timeout_minutes or current == "timed_out":
         job["timeout_minutes"] = _minutes(timeout_minutes or job["timeout_minutes"] * 2)
@@ -447,6 +452,7 @@ def reply(job_id, message=None, user_decision=None, ignore_limit=False, timeout_
     state = {"status": "queued", "round": state["round"] + 1, "fixes": state["fixes"], "answers": state["answers"],
              "session": state.get("session"), "heartbeat": time.time()}
     state[counter] += current != "limit_reached"  # running out is nobody's mistake
+    log.job("reply", job, status="running", after=current, user_decided=decided or None)
     review_job = job.get("kind") == "review"
     title = "The user has decided. Follow this:" if decided else "Answer to your question:" if answering else \
         "You were cut off by a usage limit. Your files are as you left them. Continue:" if current == "limit_reached" else \
@@ -483,6 +489,7 @@ def cancel(job_id):
     state = read_json(folder / "state.json")
     state.update(status="canceled", finished=time.time())
     write_json(folder / "state.json", state)
+    log.job("closed", read_json(folder / "job.json"), status="canceled", after=current)
     remove_tree(read_json(folder / "job.json"))
     return status(job_id)
 
@@ -569,6 +576,7 @@ def accept(job_id, force=False, partial=False, reason=None):
     drafts = folder / "conflicts"
     merged, clashes = _merge(root, job_id, commits, drafts)
     if clashes:
+        log.job("conflict", job, status="conflict", files=len(clashes))
         return {"job_id": job_id, "status": "conflict", "files": clashes, "drafts": str(drafts),
                 "note": "You both changed the same lines, so nothing was applied.",
                 "next": "Combine both versions in the project yourself. The drafts mark each clash with <<<<<<< and >>>>>>>, "
@@ -581,6 +589,7 @@ def accept(job_id, force=False, partial=False, reason=None):
         (Path(root) / name).unlink()
     state.update(status="accepted", **({"accepted_because": reason.strip()[:500]} if excused else {}))
     write_json(folder / "state.json", state)
+    log.job("accepted", job, status="accepted", after=current)
     remove_tree(job)
     mixed = git(root, "rev-parse", now + "^{tree}") != git(root, "rev-parse", job["base"] + "^{tree}")
     out = {"job_id": job_id, "status": "accepted", "files": state.get("files", []),

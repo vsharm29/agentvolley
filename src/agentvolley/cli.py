@@ -9,7 +9,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import __version__, acp, agents, core, mcp, rules, runner
+from . import __version__, acp, agents, core, log, mcp, rules, runner
 
 APPS = ("claude-code", "claude-desktop", "antigravity")
 NAMES = {"claude-code": "Claude Code", "claude-desktop": "Claude Desktop", "antigravity": "Antigravity", "claude": "Claude"}
@@ -23,10 +23,10 @@ def paint(text, code):
     return "\033[%sm%s\033[0m" % (code, text)
 
 
-def row(ok, name, text):
+def row(ok, name, text, width=16):
     """One line of the overview. ok: True, False, or None for neither good nor bad."""
     mark = {True: paint("\u2713", "32"), False: paint("\u2717", "31"), None: paint("-", "2")}[ok]
-    print("  %s %-16s %s" % (mark, name, text if ok else paint(text, "31" if ok is False else "2")))
+    print("  %s %-*s %s" % (mark, width, name, text if ok else paint(text, "31" if ok is False else "2")))
 
 
 def title(text):
@@ -392,6 +392,37 @@ def doctor(live):
     return 0 if healthy and connected else 1
 
 
+RESULTS = {"accepted": True, "ready": True, "reviewed": True, "canceled": None, "running": None, "needs_input": None}
+
+
+def show_logs(days, errors):
+    events = log.read(days)
+    if errors:
+        bad = [e for e in events if e.get("level") in log.BAD]
+        title("Problems in the last %d days" % days)
+        for e in bad[-30:]:
+            row(False if e["level"] == "error" else None, e["time"][5:16].replace("T", " "), "%s%s" % (
+                "%s, %s: " % (e.get("project"), NAMES.get(e.get("to"), e.get("to"))) if e.get("job") else "", log.explain(e)))
+        if not bad:
+            print("  None.")
+    else:
+        jobs = log.handovers(events)
+        title("Handovers in the last %d days" % days)
+        if jobs:
+            hint("    %-12s %-23s %-20s %-14s %6s %6s" % ("When", "Who", "Project", "Result", "Time", "Rounds"))
+        for j in jobs[-30:]:
+            who = "%s to %s" % (NAMES.get(j["from"], "You"), NAMES.get(j["to"], j["to"]))
+            row(RESULTS.get(j["status"], False), j["time"][5:16].replace("T", " "), "%-23s %-20s %-14s %5.1fm %6d" % (
+                who, j["project"][:20], j["status"].replace("_", " "), j["seconds"] / 60, j["rounds"]), 12)
+        if jobs:
+            print("\n  %d handovers, %d accepted" % (len(jobs), sum(j["status"] == "accepted" for j in jobs)))
+        else:
+            print("  None yet.")
+    print()
+    hint("Kept only on this computer: %s" % log.folder())
+    return 0
+
+
 def main(argv=None):
     global verbose
     if sys.platform == "win32" and sys.stdout.isatty():
@@ -435,6 +466,11 @@ def main(argv=None):
     p.add_argument("--force", action="store_true", help="accept despite failed checks or scope")
     p.add_argument("--partial", action="store_true", help="take unfinished work")
     sub.add_parser("list", help="recent jobs")
+    p = sub.add_parser("logs", help="show what was handed over, and how it went")
+    p.add_argument("--errors", action="store_true", help="only the problems")
+    p.add_argument("--days", type=int, default=30)
+    p = sub.add_parser("report", help="make one file to share when something is wrong")
+    p.add_argument("--days", type=int, default=30)
     p = sub.add_parser("mcp", help="run the MCP server")
     p.add_argument("--as", dest="me", choices=agents.AGENTS)
     p = sub.add_parser("setup", help="connect Claude and Antigravity to AgentVolley")
@@ -478,6 +514,13 @@ def main(argv=None):
             return code
         if a.cmd == "doctor":
             return doctor(a.live)
+        if a.cmd == "logs":
+            return show_logs(a.days, a.errors)
+        if a.cmd == "report":
+            text, path = log.report(a.days)
+            print(text)
+            print("\n" + paint("Saved. Nothing was sent.", "1;32") + " Read the file before you share it:\n  %s" % path)
+            return 0
         if a.cmd == "start":
             out = core.start(str(Path(a.repo).resolve()), a.goal, a.to, allowed_paths=a.allow, acceptance=a.accept_when,
                              checks=a.check, model=a.model, timeout_minutes=a.timeout, command=a.command, ignore_limit=a.ignore_limit)

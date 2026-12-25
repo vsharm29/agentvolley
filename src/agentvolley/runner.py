@@ -9,7 +9,7 @@ import time
 import traceback
 from pathlib import Path
 
-from . import acp, agents, core, limits
+from . import acp, agents, core, limits, log
 
 
 MAX_NUDGES = 3
@@ -208,6 +208,9 @@ class Round:
         if status == "canceled":
             core.remove_tree(self.job)  # first, so that nobody is told "canceled" while the folder is still in use
         self.save(status=status, finished=time.time(), **changes)
+        problem = " ".join(changes.get("problems") or []) if status in ("failed", "limit_reached") else ""
+        log.job("result", self.job, error=log.clean(problem, self.job["repo"], self.job["tree"]) if problem else None,
+                **log.outcome(self.state))
 
     def run(self):
         deadline = time.time() + self.job["timeout_minutes"] * 60
@@ -284,6 +287,7 @@ def main():
         current.run()
     except Exception as exc:  # the caller must never be left waiting
         traceback.print_exc()
+        log.crash(exc, "runner")
         current.finish("failed", problems=["%s: %s" % (type(exc).__name__, exc)])
 
 

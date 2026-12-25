@@ -13,6 +13,8 @@ Fixes from testing with the real apps, in both directions.
 - Antigravity can delete and rename files in a task.
 - Workers are told which files Git ignores and are therefore missing from their copy. Antigravity also gets a list of all project files.
 - `volley_accept` takes a reason when a check failed only because an ignored file was missing. The reason is saved, and real failures are still refused.
+- A history of all handovers in `~/.agentvolley/logs`, one file per month, kept for six months and only on your computer. It never holds prompts, code or file contents. Jobs you already have are included.
+- `volley logs` shows it, `volley logs --errors` only the problems, and `volley report` makes one file to share when something is wrong.
 - `volley_reply` can set a new time limit.
 - `volley setup` and `volley doctor` show a short overview in colour. `--verbose` shows files and paths.
 - Running `volley setup` again no longer writes settings that are already right, or a new backup each time.

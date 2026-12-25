@@ -113,7 +113,13 @@ Run `volley doctor`. It shows what is connected and whether you are signed in. T
 - `volley` is not found: open a new terminal, or run `python -m agentvolley setup`.
 - Not signed in: run `volley setup` again. The desktop apps have their own sign-in, so being signed in there is not enough.
 
-Still stuck? See [troubleshooting](docs/troubleshooting.md) or [open an issue](https://github.com/vsharm29/agentvolley/issues).
+Still stuck? See [troubleshooting](docs/troubleshooting.md) or [open an issue](https://github.com/vsharm29/agentvolley/issues). `volley report` makes a file you can add to it, or give to your own agent to find the problem.
+</details>
+
+<details>
+<summary><b>Can I see what was handed over?</b></summary>
+
+Yes. `volley logs` shows the history, and `volley logs --errors` only the problems. It stays on your computer, and never holds your prompts or your code.
 </details>
 
 <details>
