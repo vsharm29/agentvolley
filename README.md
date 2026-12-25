@@ -60,7 +60,17 @@ There is no server to keep running. The app starts a small helper, and each job 
 | The other agent is slow | Its health is reported as `working`, `quiet` or `stuck`, judged by its actual output |
 | A job hangs | Stops it at the time limit |
 
-Accepted work is **staged, never committed**. Your checkout is not touched before that.
+Accepted work goes into your project folder, **never into a commit**. Nothing there changes before that.
+
+## Working on the same project at once
+
+The agent you talk to works in your project folder. The other one gets its own copy, including your uncommitted changes. Accepting combines the two, without a commit, branch or pull request:
+
+| Both changed | What happens |
+|---|---|
+| Different files, or different parts of a file | Combined automatically, then the checks should run again |
+| The same lines | Nothing is applied. The lead agent gets both versions and combines them |
+| The same thing, with different ideas | They discuss it, and after three rounds you decide |
 
 ## Second opinions
 
@@ -92,7 +102,7 @@ The agents do all of this for you. The commands are for looking under the hood.
 | `volley wait [job]` | Block until the job ends, then print the outcome |
 | `volley result [job]` | Files, check results, warnings and patch path |
 | `volley reply <job> "<message>"` | Answer a question or ask for fixes. Add `--decide` to settle a disagreement |
-| `volley accept <job>` / `volley cancel <job>` | Stage the patch, or discard the work |
+| `volley accept <job>` / `volley cancel <job>` | Combine the work with your project folder, or discard it |
 
 Agents get the same actions as MCP tools. See [docs/configuration.md](docs/configuration.md) for settings and file locations, and [docs/troubleshooting.md](docs/troubleshooting.md) if something is stuck.
 

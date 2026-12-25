@@ -56,6 +56,7 @@ If Claude Desktop does not pick up the change, open the file from its developer 
 
 ## Good to know
 
-- Workers start from your **last commit**. Uncommitted changes are not visible to them.
+- Workers start from your project as it is when the job starts, including uncommitted and new files. Files ignored by Git are left out.
+- Claude Desktop cannot be woken by a finished job. It keeps checking until its reply ends. After that, write to it again. Claude Code can be notified.
 - A worktree is a fresh checkout without `node_modules` or a virtual environment, so checks may need to install dependencies first.
 - An agent can only run commands its own settings allow. AgentVolley runs the checks itself, so the worker often does not need to.

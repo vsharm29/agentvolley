@@ -100,9 +100,9 @@ class Case(unittest.TestCase):
                 self.assertFalse((self.repo / "app").exists())  # untouched until accepted
                 core.accept(out["job_id"])
                 self.assertIn("नमस्ते", (self.repo / "app/page.txt").read_text(encoding="utf-8"))
-                self.assertEqual(self.git("status", "--porcelain"), "A  app/page.txt")
+                self.assertEqual(self.git("status", "--porcelain"), "?? app/")
                 self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
-                self.git("reset", "-q", "--hard")
+                self.git("clean", "-fdq")
 
     def test_worker_claims_success_but_check_fails_then_fix(self):
         job = self.go("BROKEN")
@@ -239,9 +239,32 @@ class Case(unittest.TestCase):
         self.end(job)
         (self.repo / "app").mkdir()
         (self.repo / "app/page.txt").write_text("mine")
-        with self.assertRaisesRegex(core.VolleyError, "nothing was changed"):
-            core.accept(job)
+        out = core.accept(job)
+        self.assertEqual((out["status"], out["files"]), ("conflict", ["app/page.txt"]))
         self.assertEqual((self.repo / "app/page.txt").read_text(), "mine")
+        draft = (Path(out["drafts"]) / "app/page.txt").read_text(encoding="utf-8")
+        self.assertIn("mine", draft)
+        self.assertIn("good", draft)
+
+    def test_both_edit_the_same_file(self):
+        page = self.repo / "both.txt"
+        page.write_text("".join("line %d\n" % n for n in range(20)))
+        (self.repo / "old.txt").write_text("x")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "second")
+        page.write_text(page.read_text().replace("line 10\n", "not committed\n"))
+        self.git("add", "both.txt")
+        index = self.git("diff", "--cached")
+        job = self.go("SHARED")  # changes the last line, deletes old.txt
+        page.write_text(page.read_text().replace("line 0\n", "lead was here\n"))  # meanwhile, the lead edits it too
+        self.assertEqual(self.end(job)["status"], "ready")
+        self.assertIn("Run the checks again", core.accept(job)["next"])
+        text = page.read_text()
+        for part in ("lead was here", "not committed", "worker was here"):
+            self.assertIn(part, text)
+        self.assertFalse((self.repo / "old.txt").exists())
+        self.assertEqual(self.git("diff", "--cached"), index)  # what the user staged stays as it was
+        self.assertEqual(self.git("log", "--oneline").count("\n"), 1)  # no commit was made
 
     def test_no_delegation_loops(self):
         with mock.patch.dict(os.environ, {"VOLLEY_WORKER": "1"}):

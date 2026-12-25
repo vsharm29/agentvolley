@@ -172,7 +172,7 @@ def main(argv=None):
     p.add_argument("job")
     p.add_argument("message")
     p.add_argument("--decide", action="store_true", help="settle a job that is waiting for you")
-    p = sub.add_parser("accept", help="stage the verified patch in your checkout")
+    p = sub.add_parser("accept", help="combine the verified work with your project folder")
     p.add_argument("job")
     p.add_argument("--force", action="store_true", help="accept despite failed checks or scope")
     sub.add_parser("list", help="recent jobs")

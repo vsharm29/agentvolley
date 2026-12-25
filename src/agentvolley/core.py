@@ -55,13 +55,18 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def git(cwd, *args, raw=False, env=None):
-    proc = subprocess.run(["git", "-C", str(cwd)] + list(args), stdin=subprocess.DEVNULL,
+IDENTITY = {"GIT_%s_%s" % (role, key): value for role in ("AUTHOR", "COMMITTER")
+            for key, value in (("NAME", "AgentVolley"), ("EMAIL", "agentvolley@localhost"))}
+
+
+def git(cwd, *args, raw=False, env=None, data=None, codes=None):
+    proc = subprocess.run(["git", "-C", str(cwd)] + list(args), input=data or b"",
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW,
                           env=dict(os.environ, **env) if env else None)
-    if proc.returncode:
+    if proc.returncode not in (codes or (0,)):
         raise VolleyError("git %s failed: %s" % (args[0], proc.stderr.decode("utf-8", "replace").strip()[:500]))
-    return proc.stdout if raw else proc.stdout.decode("utf-8", "replace").strip()
+    out = proc.stdout if raw else proc.stdout.decode("utf-8", "replace").strip()
+    return (proc.returncode, out) if codes else out
 
 
 TASK = """# Task from {sender}
@@ -173,33 +178,27 @@ def start(repo, goal, to, sender="the user", allowed_paths=None, acceptance=None
     allowed_paths, acceptance, checks = allowed_paths or [], acceptance or [], checks or []
     timeout_minutes = _minutes(timeout_minutes)
     root, base = _open_repo(repo, to, timeout_minutes, model)
+    if git(root, "status", "--porcelain", "--untracked-files=normal"):
+        base = _snapshot(root)  # let the worker see work that is not committed yet
     task = TASK.format(sender=sender, goal=goal.strip(), commands=_commands(to),
                        paths=_bullets(allowed_paths, "Any file, but change only what the task needs."),
                        acceptance=_bullets(acceptance, "The goal above is met."),
                        checks=", ".join("`%s`" % c for c in checks) or "(none given)")
-    out = _create(root, base, task, {
+    return _create(root, base, task, {
         "kind": "edit", "to": to, "from": sender, "goal": goal.strip(), "allowed_paths": allowed_paths,
         "checks": checks, "model": model, "timeout_minutes": timeout_minutes})
-    if git(root, "status", "--porcelain", "--untracked-files=normal"):
-        out["warning"] = "The repo has uncommitted changes. The worker starts from the last commit and cannot see them."
-    return out
 
 
 def _snapshot(root):
     """A commit of the checkout as it is now, new files included. Touches neither files nor index."""
-    index = home() / ("index-" + secrets.token_hex(4))
-    home().mkdir(parents=True, exist_ok=True)
-    who = {"GIT_%s_%s" % (role, key): value for role in ("AUTHOR", "COMMITTER")
-           for key, value in (("NAME", "AgentVolley"), ("EMAIL", "agentvolley@localhost"))}
-    env = dict(who, GIT_INDEX_FILE=str(index))
+    index = _temp_index()
+    env = dict(IDENTITY, GIT_INDEX_FILE=str(index))
     try:
         git(root, "read-tree", "HEAD", env=env)
         git(root, "add", "-A", "--", ".", ":(exclude).volley", env=env)
-        return git(root, "commit-tree", git(root, "write-tree", env=env), "-p", "HEAD", "-m", "review", env=env)
+        return git(root, "commit-tree", git(root, "write-tree", env=env), "-p", "HEAD", "-m", "volley", env=env)
     finally:
-        for left in (index, index.with_name(index.name + ".lock")):
-            if left.exists():
-                left.unlink()
+        _drop(index)
 
 
 def _review_diff(root, since, snapshot):
@@ -402,24 +401,90 @@ def remove_tree(job):
         pass  # A file may still be open on Windows. `git worktree prune` clears it later.
 
 
+def _temp_index():
+    home().mkdir(parents=True, exist_ok=True)
+    return home() / ("index-" + secrets.token_hex(4))
+
+
+def _drop(index):
+    for left in (index, index.with_name(index.name + ".lock")):
+        if left.exists():
+            left.unlink()
+
+
+def _write_files(root, tree, names):
+    """Write files of a git tree to disk, with the line endings the user's git is set to."""
+    index = _temp_index()
+    try:
+        git(root, "read-tree", tree, env={"GIT_INDEX_FILE": str(index)})
+        git(root, "checkout-index", "-f", "-z", "--stdin", env={"GIT_INDEX_FILE": str(index)},
+            data="".join(n + "\0" for n in names).encode("utf-8"))
+    finally:
+        _drop(index)
+
+
+def _names(root, *args):
+    return [n for n in git(root, "diff", "--name-only", "--no-renames", "-z", *args).split("\0") if n]
+
+
+def _merge(root, job_id, commits, drafts):
+    """Merge in a throwaway worktree. Returns the merged tree, or the files that clash."""
+    place = home() / "worktrees" / (job_id + "-merge-" + secrets.token_hex(2))
+    git(root, "worktree", "add", "--detach", str(place), commits[0])
+    try:
+        code, out = git(place, "merge", "--no-commit", "--no-ff", commits[1], codes=(0, 1), env=IDENTITY)
+        clashes = _names(place, "--diff-filter=U")
+        for name in clashes:
+            if (place / name).is_file():
+                (drafts / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(place / name, drafts / name)
+        if code and not clashes:
+            raise VolleyError("The work could not be combined, so nothing was changed. %s" % out[-300:])
+        return (None if clashes else git(place, "write-tree")), clashes
+    finally:
+        remove_tree({"repo": root, "tree": str(place)})
+
+
 def accept(job_id, force=False):
-    """Apply the verified patch to the user's checkout, staged and uncommitted."""
+    """Combine the verified work with the user's checkout as it is now. Never commits."""
     folder = job_dir(job_id)
     job, state = read_json(folder / "job.json"), read_json(folder / "state.json")
     current = status(job_id)["status"]
     if current != "ready" and not (force and current in ("checks_failed", "out_of_scope")):
         raise VolleyError("Cannot accept a job that is '%s'." % current)
-    patch = str(folder / "changes.patch")
+    root, index = job["repo"], _temp_index()
     try:
-        git(job["repo"], "apply", "--index", "--check", patch)
-    except VolleyError as exc:
-        raise VolleyError("The patch does not apply cleanly, so nothing was changed. %s" % exc)
-    git(job["repo"], "apply", "--index", patch)
+        env = {"GIT_INDEX_FILE": str(index)}
+        git(root, "read-tree", job["base"], env=env)
+        git(root, "apply", "--cached", str(folder / "changes.patch"), env=env)
+        theirs = git(root, "write-tree", env=env)
+    finally:
+        _drop(index)
+    now = _snapshot(root)
+    commits = [git(root, "commit-tree", tree, "-p", job["base"], "-m", "volley", env=IDENTITY)
+               for tree in (now + "^{tree}", theirs)]
+    drafts = folder / "conflicts"
+    merged, clashes = _merge(root, job_id, commits, drafts)
+    if clashes:
+        return {"job_id": job_id, "status": "conflict", "files": clashes, "drafts": str(drafts),
+                "note": "You both changed the same lines, so nothing was applied.",
+                "next": "Combine both versions in the project yourself. The drafts mark each clash with <<<<<<< and >>>>>>>, "
+                        "yours first. The other changed files are in the patch. If the two versions express different "
+                        "decisions, settle that with reply first. Run the checks, then cancel this job.",
+                "patch": str(folder / "changes.patch")}
+    gone = _names(root, "--diff-filter=D", now, merged)
+    _write_files(root, merged, _names(root, "--diff-filter=d", now, merged))
+    for name in gone:
+        (Path(root) / name).unlink()
     state.update(status="accepted")
     write_json(folder / "state.json", state)
     remove_tree(job)
-    return {"job_id": job_id, "status": "accepted", "files": state.get("files", []),
-            "note": "Changes are staged in %s and not committed." % job["repo"]}
+    mixed = git(root, "rev-parse", now + "^{tree}") != git(root, "rev-parse", job["base"] + "^{tree}")
+    out = {"job_id": job_id, "status": "accepted", "files": state.get("files", []),
+           "note": "The changes are in %s, not committed." % root}
+    if mixed:
+        out["next"] = "The project changed while the job ran, and both sets of changes were combined. Run the checks again."
+    return out
 
 
 def list_jobs(limit=20):

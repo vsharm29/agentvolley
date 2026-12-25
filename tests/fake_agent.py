@@ -122,6 +122,11 @@ if "RULES" in task:
 if "BLOCKED" in task and not chat:
     tool("run_command", "npm test", "permission denied by policy")
     print("notice: run_command was denied", file=sys.stderr)
+if "SHARED" in task:
+    shared = Path("both.txt").read_text()
+    assert "not committed" in shared
+    Path("both.txt").write_text(shared.replace("line 19\n", "worker was here\n"))
+    Path("old.txt").unlink()
 Path("app").mkdir(exist_ok=True)
 tool("Write", "app/page.txt")
 if "DISPUTE" in task and resumed:

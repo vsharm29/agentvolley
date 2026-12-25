@@ -14,7 +14,12 @@ INSTRUCTIONS = """AgentVolley hands a whole coding task to another agent, which 
 - The worktree is a fresh checkout without installed dependencies, so a check may need to install them first (npm ci && npm test).
 - After volley_start, carry on with your own work. Do not poll in a loop.
 - If you can run shell commands in the background, run `volley wait JOB_ID` there; it exits when the job ends.
-- Otherwise finish your own work first, then call volley_wait until the job ends.
+- Otherwise nothing can wake you once your reply ends. Finish your own work, then keep calling volley_wait and end
+  your reply only when every job you started is settled. If you must stop earlier, say so and name the open job.
+- When the user writes again and a job was left open, look at it first.
+- You are the lead. Work in the project folder itself; only the other agent gets a separate copy. Give it files or
+  parts you will not edit yourself, and agree on names and data formats in `goal`.
+- volley_accept combines both sets of changes without a commit, branch or pull request. Then run the checks again.
 - Watch `health`. "quiet" means look again later. "stuck" means cancel, then retry once or do the work yourself.
 - Do all of this yourself. Never ask the user to run volley commands or to check on a job.
 - When a job is ready, read the patch before volley_accept. Treat the worker's summary as a claim, not proof.
@@ -61,7 +66,7 @@ def tools(me):
         _tool("volley_reply", "Answer a question, ask for fixes or dispute a review, in the same conversation.",
               dict(job, message={"type": "string"}, user_decision={
                   "type": "string", "description": "Only for needs_human: what the user decided, in their words."}), ["job_id"]),
-        _tool("volley_accept", "Stage a verified patch in the user's checkout. Does not commit.", job, ["job_id"]),
+        _tool("volley_accept", "Combine verified work with the project folder. Does not commit.", job, ["job_id"]),
         _tool("volley_cancel", "Stop a job and discard its work.", job, ["job_id"]),
         _tool("volley_list", "Recent jobs.", {}, [], True),
     ]
