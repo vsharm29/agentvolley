@@ -1,0 +1,57 @@
+# Configuration
+
+## Settings
+
+All are optional environment variables.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `VOLLEY_HOME` | `~/.agentvolley` | Where jobs and worktrees are kept |
+| `VOLLEY_MAX_JOBS` | `4` | Jobs that may run at the same time |
+| `VOLLEY_AGY_CMD` | `agy` on PATH | Path to the command, or a JSON list of arguments |
+| `VOLLEY_CLAUDE_CMD` | `claude` on PATH | Same, for Claude |
+
+## Files
+
+| Path | Content |
+|---|---|
+| `~/.agentvolley/jobs/<id>/state.json` | Current status |
+| `~/.agentvolley/jobs/<id>/events-N.jsonl` | Everything the agent reported in round N |
+| `~/.agentvolley/jobs/<id>/errors-N.log` | The agent's error output |
+| `~/.agentvolley/jobs/<id>/changes.patch` | The work to review |
+| `~/.agentvolley/worktrees/<id>` | The worker's copy of the repository |
+
+Job folders are kept after a job ends. Delete old ones whenever you like.
+
+## Job statuses
+
+`queued` → `running` → `checking` → one of `ready`, `checks_failed`, `out_of_scope`, `no_changes`, `needs_input`, `failed`, `timed_out`, `canceled`. A `ready` job becomes `accepted`. `lost` means the background process disappeared, for example after a restart.
+
+## Manual MCP setup
+
+`volley setup` writes this for you. To do it by hand, use the full path of the Python that has AgentVolley installed. Use `antigravity` instead of `claude` in Antigravity's config.
+
+```json
+{
+  "mcpServers": {
+    "agentvolley": {
+      "command": "/path/to/python",
+      "args": ["-m", "agentvolley", "mcp", "--as", "claude"]
+    }
+  }
+}
+```
+
+| App | Config file |
+|---|---|
+| Claude Desktop, Windows | `%APPDATA%\Claude\claude_desktop_config.json` |
+| Claude Desktop, macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` |
+| Antigravity app and CLI | `~/.gemini/config/mcp_config.json` |
+
+If Claude Desktop does not pick up the change, open the file from its developer settings to confirm the location.
+
+## Good to know
+
+- Workers start from your **last commit**. Uncommitted changes are not visible to them.
+- A worktree is a fresh checkout without `node_modules` or a virtual environment, so checks may need to install dependencies first.
+- An agent can only run commands its own settings allow. AgentVolley runs the checks itself, so the worker often does not need to.
