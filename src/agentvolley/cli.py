@@ -17,11 +17,12 @@ def config_path(app):
     if app == "antigravity":
         return Path.home() / ".gemini" / "config" / "mcp_config.json"
     if sys.platform == "win32":
-        # The packaged Windows app keeps its settings in a private copy of AppData.
-        packages = Path(os.environ["LOCALAPPDATA"]) / "Packages"
-        for folder in sorted(packages.glob("Claude_*")):
-            if (folder / "LocalCache" / "Roaming" / "Claude").is_dir():
-                return folder / "LocalCache" / "Roaming" / "Claude" / "claude_desktop_config.json"
+        # The packaged app moved its settings to Claude-Data in late 2026 and ignores the older places.
+        local = Path(os.environ["LOCALAPPDATA"])
+        for pattern in ("Claude-Data/claude_*", "Packages/Claude_*/LocalCache/Roaming/Claude"):
+            for folder in sorted(local.glob(pattern)):
+                if folder.is_dir():
+                    return folder / "claude_desktop_config.json"
         return Path(os.environ["APPDATA"]) / "Claude" / "claude_desktop_config.json"
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
@@ -65,6 +66,8 @@ def setup(app):
                                 entry["command"]] + entry["args"])
     path = config_path(app)
     data = {}
+    if app == "claude-desktop" and not path.exists():
+        print("Note: no settings file existed yet, so a new one is created.")
     if path.exists() and path.read_text(encoding="utf-8-sig").strip():
         try:
             data = json.loads(path.read_text(encoding="utf-8-sig"))

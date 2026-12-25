@@ -46,8 +46,9 @@ Job folders are kept after a job ends. Delete old ones whenever you like.
 
 | App | Config file |
 |---|---|
-| Claude Desktop, Windows (packaged app) | `%LOCALAPPDATA%\Packages\Claude_...\LocalCache\Roaming\Claude\claude_desktop_config.json` |
-| Claude Desktop, Windows (other) | `%APPDATA%\Claude\claude_desktop_config.json` |
+| Claude Desktop, Windows | `%LOCALAPPDATA%\Claude-Data\claude_...\claude_desktop_config.json` |
+| Claude Desktop, Windows (older packaged app) | `%LOCALAPPDATA%\Packages\Claude_...\LocalCache\Roaming\Claude\claude_desktop_config.json` |
+| Claude Desktop, Windows (classic installer) | `%APPDATA%\Claude\claude_desktop_config.json` |
 | Claude Desktop, macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` |
 | Antigravity app and CLI | `~/.gemini/config/mcp_config.json` |
 

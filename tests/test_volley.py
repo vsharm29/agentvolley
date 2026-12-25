@@ -86,6 +86,9 @@ class Case(unittest.TestCase):
         with mock.patch.object(sys, "platform", "win32"), \
                 mock.patch.dict(os.environ, {"LOCALAPPDATA": str(base), "APPDATA": str(base / "Roaming")}):
             self.assertEqual(cli.config_path("claude-desktop"), folder / "claude_desktop_config.json")
+            newer = base / "Claude-Data/claude_abc"
+            newer.mkdir(parents=True)
+            self.assertEqual(cli.config_path("claude-desktop"), newer / "claude_desktop_config.json")
 
     def test_both_directions_verify_and_accept(self):
         for to in agents.AGENTS:
