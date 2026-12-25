@@ -24,6 +24,7 @@ Fixes from testing with the real apps, in both directions.
 - When Claude works for Claude and they cannot agree, both sides are shown.
 - Agents save project rules where both agents read them. Run `volley setup` once to update your personal rules.
 - Files in `.git` are protected on macOS too when the name is written differently, such as `.GIT`.
+- Canceling reports back only once the job's folder is gone, and copies of jobs whose records you deleted are cleared too.
 - Empty folders in `~/.agentvolley/worktrees` are cleared on Windows, and finished reviews after a week.
 - `volley_list` is much shorter, which saves tokens.
 

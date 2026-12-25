@@ -205,9 +205,9 @@ class Round:
         return done
 
     def finish(self, status, **changes):
-        self.save(status=status, finished=time.time(), **changes)
         if status == "canceled":
-            core.remove_tree(self.job)
+            core.remove_tree(self.job)  # first, so that nobody is told "canceled" while the folder is still in use
+        self.save(status=status, finished=time.time(), **changes)
 
     def run(self):
         deadline = time.time() + self.job["timeout_minutes"] * 60

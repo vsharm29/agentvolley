@@ -194,6 +194,9 @@ def _sweep():
     """Clear the copies of settled jobs that Windows could not delete at the time, and old reviews."""
     for tree in (home() / "worktrees").glob("v-*"):
         folder = home() / "jobs" / tree.name
+        if not folder.exists():  # the user deleted the job's records
+            shutil.rmtree(tree, ignore_errors=True)
+            continue
         try:
             state = read_json(folder / "state.json")
             old = time.time() - state.get("finished", time.time()) > 7 * 86400

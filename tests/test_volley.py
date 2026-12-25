@@ -2,12 +2,14 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,9 +22,10 @@ CHECK = '"%s" check.py' % sys.executable
 
 class Case(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True) if sys.version_info >= (3, 10) \
-            else tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        # Not TemporaryDirectory: on Windows a background process may still hold a file, and Python 3.12
+        # then retries until it ends in a RecursionError.
+        self.tmp = SimpleNamespace(name=tempfile.mkdtemp(prefix="volley-"))
+        self.addCleanup(shutil.rmtree, self.tmp.name, ignore_errors=True)
         base = Path(self.tmp.name).resolve()
         self.repo = base / "my repo"
         self.repo.mkdir()
@@ -161,6 +164,9 @@ class Case(unittest.TestCase):
         self.assertFalse(tree.exists())
         self.end(other)
         self.assertTrue(Path(core.read_json(core.job_dir(other) / "job.json")["tree"]).exists())
+        shutil.rmtree(core.job_dir(other))  # cleaning up old jobs by hand is allowed
+        self.end(self.go("Build"))
+        self.assertFalse((core.home() / "worktrees" / other).exists())
 
     def test_print_mode_fallback(self):
         self.with_print_mode()
@@ -429,6 +435,7 @@ class Case(unittest.TestCase):
         self.assertEqual((now["status"], now["current_step"]), ("running", "Write slow.txt"))
         pid = int((core.home() / "worktrees" / job / "child.pid").read_text())
         self.assertEqual(core.cancel(job)["status"], "canceled")
+        self.assertFalse((core.home() / "worktrees" / job).exists())  # gone by the time we are told
         if os.name != "nt":
             time.sleep(0.3)
             state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], stdout=subprocess.PIPE).stdout.decode().strip()
