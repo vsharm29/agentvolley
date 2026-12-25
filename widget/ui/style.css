@@ -1,0 +1,24 @@
+@font-face { font-family: "Shantell Sans"; src: url(fonts/ShantellSans.woff) format("woff"); font-weight: 400 700; font-display: block; }
+
+html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+body { font-family: "Shantell Sans", "Segoe Print", "Comic Sans MS", cursive; color: #231f1c; user-select: none; }
+[hidden] { display: none !important; }
+
+/* The window is resized around this button. Its bottom edge is the top of the taskbar. */
+#widget { position: fixed; inset: 0; width: 100%; border: 0; padding: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+#widget:focus-visible { outline: none; }
+#widget:focus-visible #art { outline: 3px dashed #231f1c; }
+
+#art { position: absolute; right: 0; bottom: 0; width: 120px; transform-origin: 60% 88%; animation: settle .3s ease-out; }
+#art svg { display: block; width: 100%; height: auto; }
+.big #art { width: 180px; transform-origin: 70% 95%; animation: grow .4s ease-out; }
+
+/* A thick outline instead of a box keeps the words readable on any wallpaper. */
+#words { display: none; position: absolute; right: 170px; top: 91px; transform: translateY(-50%); width: max-content; max-width: 192px; line-height: 1.35; overflow-wrap: anywhere; text-shadow: 4px 0px .5px #fffdf6, 3.7px 1.5px .5px #fffdf6, 2.8px 2.8px .5px #fffdf6, 1.5px 3.7px .5px #fffdf6, 0px 4px .5px #fffdf6, -1.5px 3.7px .5px #fffdf6, -2.8px 2.8px .5px #fffdf6, -3.7px 1.5px .5px #fffdf6, -4px 0px .5px #fffdf6, -3.7px -1.5px .5px #fffdf6, -2.8px -2.8px .5px #fffdf6, -1.5px -3.7px .5px #fffdf6, 0px -4px .5px #fffdf6, 1.5px -3.7px .5px #fffdf6, 2.8px -2.8px .5px #fffdf6, 3.7px -1.5px .5px #fffdf6, 2px 0px .5px #fffdf6, 1.4px 1.4px .5px #fffdf6, 0px 2px .5px #fffdf6, -1.4px 1.4px .5px #fffdf6, -2px 0px .5px #fffdf6, -1.4px -1.4px .5px #fffdf6, 0px -2px .5px #fffdf6, 1.4px -1.4px .5px #fffdf6; }
+.big #words { display: block; }
+#title { display: block; font-size: 17px; }
+#line { display: block; margin-top: 1px; font-size: 13px; }
+
+@keyframes grow { from { transform: scale(.4); } 70% { transform: scale(1.04); } }
+@keyframes settle { from { transform: scale(.8); } }
+@media (prefers-reduced-motion: reduce) { #art, .big #art { animation: none; } }

@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ## [Unreleased]
 
+### Added
+
+- A small desktop widget for Windows in `widget/`, not released yet. A dog (Claude) and a balloon (Antigravity) stand on the taskbar and show when a job is running, back, accepted, waiting for your decision or out of plan.
+
 ## [0.1.2] - 2026-12-25
 
 Fixes from testing with the real apps, in both directions.
