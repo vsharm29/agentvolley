@@ -4,6 +4,32 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-25
+
+Fixes from testing with the real apps, in both directions.
+
+### Added
+
+- Antigravity can delete and rename files in a task.
+- Workers are told which files Git ignores and are therefore missing from their copy. Antigravity also gets a list of all project files.
+- `volley_accept` takes a reason when a check failed only because an ignored file was missing. The reason is saved, and real failures are still refused.
+- A history of all handovers in `~/.agentvolley/logs`, one file per month, kept for six months and only on your computer. It never holds prompts, code or file contents. Jobs you already have are included.
+- `volley logs` shows it, `volley logs --errors` only the problems, and `volley report` makes one file to share when something is wrong.
+- `volley_reply` can set a new time limit.
+- `volley setup` and `volley doctor` show a short overview in colour. `--verbose` shows files and paths.
+- Running `volley setup` again no longer writes settings that are already right, or a new backup each time.
+
+### Fixed
+
+- A check that failed for want of an ignored file, such as `data.json`, was reported like a real mistake.
+- Continuing after a timeout ran into the same time limit again. It now gets twice the time.
+- When Claude works for Claude and they cannot agree, both sides are shown.
+- Agents save project rules where both agents read them. Run `volley setup` once to update your personal rules.
+- Files in `.git` are protected on macOS too when the name is written differently, such as `.GIT`.
+- Canceling reports back only once the job's folder is gone, and copies of jobs whose records you deleted are cleared too.
+- Empty folders in `~/.agentvolley/worktrees` are cleared on Windows, and finished reviews after a week.
+- `volley_list` is much shorter, which saves tokens.
+
 ## [0.1.1] - 2026-12-25
 
 The first version on PyPI. The program is the same as 0.1.0.
@@ -49,6 +75,7 @@ First release.
 - Antigravity is told not to run commands that are not approved. Trying one ended the run without any work done.
 - `volley doctor --live` shows the real error message.
 
-[Unreleased]: https://github.com/vsharm29/agentvolley/compare/v0.1.1...main
+[Unreleased]: https://github.com/vsharm29/agentvolley/compare/v0.1.2...main
+[0.1.2]: https://github.com/vsharm29/agentvolley/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/vsharm29/agentvolley/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/vsharm29/agentvolley/releases/tag/v0.1.0

@@ -166,6 +166,8 @@ if "DISPUTE" in task and resumed:
     Path(".volley/dispute.md").write_text("The spec says otherwise")
 good = resumed or "BROKEN" not in task
 Path("app/page.txt").write_text("good नमस्ते\n" if good else "bad\n", encoding="utf-8")
+if "MOVES" in task:
+    Path(".volley/moves.txt").write_text("- `old.txt`\nmy pic.bin -> art/my pic.bin\n../outside.txt\n.git\ngone.txt\nart/x -> ../y\n")
 if "STRAY" in task:
     Path("secret.txt").write_text("x")
 Path(".volley/result.md").write_text("Wrote the page. resumed=%s" % resumed)

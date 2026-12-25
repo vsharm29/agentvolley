@@ -9,18 +9,54 @@ import threading
 import time
 from pathlib import Path
 
-from . import __version__, acp, agents, core, mcp, rules, runner
+from . import __version__, acp, agents, core, log, mcp, rules, runner
+
+APPS = ("claude-code", "claude-desktop", "antigravity")
+NAMES = {"claude-code": "Claude Code", "claude-desktop": "Claude Desktop", "antigravity": "Antigravity", "claude": "Claude"}
+verbose = False
+
+
+def paint(text, code):
+    """Colour on a real terminal only, and never when the user has turned it off (no-color.org)."""
+    if not sys.stdout.isatty() or os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
+        return text
+    return "\033[%sm%s\033[0m" % (code, text)
+
+
+def row(ok, name, text, width=16):
+    """One line of the overview. ok: True, False, or None for neither good nor bad."""
+    mark = {True: paint("\u2713", "32"), False: paint("\u2717", "31"), None: paint("-", "2")}[ok]
+    print("  %s %-*s %s" % (mark, width, name, text if ok else paint(text, "31" if ok is False else "2")))
+
+
+def title(text):
+    print("\n" + paint(text, "1"))
+
+
+def hint(text):
+    print(paint(text, "2"))
+
+
+def detail(text):
+    if verbose:
+        hint("    " + text)
+
+
+DESKTOP_FILE = "claude_desktop_config.json"
+
+
+def desktop_folders():
+    """Where Claude Desktop keeps its settings on Windows, newest place first. It has moved them more than once."""
+    local = Path(os.environ["LOCALAPPDATA"])
+    found = [f for pattern in ("Claude-Data/claude_*", "Packages/Claude_*/LocalCache/Roaming/Claude")
+             for f in sorted(local.glob(pattern)) if f.is_dir()]
+    return found + [Path(os.environ["APPDATA"]) / "Claude"]
 
 
 def config_paths(app):
-    """Every settings file this app may read. Claude Desktop has moved its file more than once."""
-    paths = [config_path(app)]
-    if app == "claude-desktop" and sys.platform == "win32":
-        folders = [f for pattern in ("Claude-Data/claude_*", "Packages/Claude_*/LocalCache/Roaming/Claude")
-                   for f in sorted(Path(os.environ["LOCALAPPDATA"]).glob(pattern))]
-        folders.append(Path(os.environ["APPDATA"]) / "Claude")
-        paths += [f / "claude_desktop_config.json" for f in folders if (f / "claude_desktop_config.json").is_file()]
-    return list(dict.fromkeys(paths))
+    """Every settings file this app may read."""
+    others = desktop_folders() if app == "claude-desktop" and sys.platform == "win32" else []
+    return list(dict.fromkeys([config_path(app)] + [f / DESKTOP_FILE for f in others if (f / DESKTOP_FILE).is_file()]))
 
 
 def connection(path):
@@ -39,35 +75,36 @@ def connection(path):
 
 
 def show_connections():
-    print("\nConnections")
-    exe = agents.base_command("claude")
-    if exe:
-        proc = subprocess.run(exe + ["mcp", "get", "agentvolley"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT)
-        print("  claude-code     %s" % ("connected" if proc.returncode == 0 else "NOT CONNECTED"))
-    for app in ("claude-desktop", "antigravity"):
-        for path in config_paths(app):
+    title("Apps")
+    good = True
+    for app in APPS:
+        if not installed(app):
+            row(None, NAMES[app], "Not installed")
+            continue
+        if app == "claude-code":
+            proc = subprocess.run(agents.base_command("claude") + ["mcp", "get", "agentvolley"], stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            says = "connected" if proc.returncode == 0 else "NOT CONNECTED"
+        else:
+            says = connection(config_path(app))
+        fine = says.startswith("connected")
+        good = good and fine
+        row(fine, NAMES[app], "Connected" if fine else "Not connected" if says.startswith(("NOT", "no settings"))
+            else says.partition("; other servers")[0].capitalize())
+        for path in config_paths(app) if app != "claude-code" else []:
             changed = time.strftime(" (changed %d %b %H:%M)", time.localtime(path.stat().st_mtime)) if path.exists() else ""
-            print("  %-15s %s\n  %15s %s%s" % (app, connection(path), "", path, changed))
+            detail("%s%s: %s" % (path, changed, connection(path)))
+    return good
 
 
 def config_path(app):
     if app == "antigravity":
         return Path.home() / ".gemini" / "config" / "mcp_config.json"
     if sys.platform == "win32":
-        # The packaged app moved its settings to Claude-Data in late 2026 and ignores the older places.
-        local = Path(os.environ["LOCALAPPDATA"])
-        for pattern in ("Claude-Data/claude_*", "Packages/Claude_*/LocalCache/Roaming/Claude"):
-            for folder in sorted(local.glob(pattern)):
-                if folder.is_dir():
-                    return folder / "claude_desktop_config.json"
-        return Path(os.environ["APPDATA"]) / "Claude" / "claude_desktop_config.json"
+        return desktop_folders()[0] / DESKTOP_FILE
     if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
-    return Path.home() / ".config" / "Claude" / "claude_desktop_config.json"
-
-
-APPS = ("claude-code", "claude-desktop", "antigravity")
+        return Path.home() / "Library" / "Application Support" / "Claude" / DESKTOP_FILE
+    return Path.home() / ".config" / "Claude" / DESKTOP_FILE
 
 
 def installed(app):
@@ -99,7 +136,7 @@ VENV = """AgentVolley is installed in a virtual environment:
   %s
 Your apps would use that copy in every project, and stop working with it once this folder is deleted.
 Better: leave this environment, install it once for your computer, and run setup again:
-  pipx install git+https://github.com/vsharm29/agentvolley      (or pip install, outside the environment)
+  pipx install agentvolley      (or pip install, outside the environment)
   volley setup
 """
 
@@ -120,10 +157,9 @@ def setup_project(folder, remove, yes):
 
 
 QUESTION = """
-Let Claude and Antigravity delegate to each other on their own when it helps?
-This adds a short, marked section to your personal instruction files:
-%s
-You can undo it with `volley setup --no-auto`. [Y/n] """
+Let Claude and Antigravity share work on their own when it helps?
+This adds a few lines to your personal instruction files. Undo it with `volley setup --no-auto`.
+[Y/n] """
 
 
 def set_auto(apps, auto):
@@ -138,7 +174,7 @@ def set_auto(apps, auto):
             print("\nTo let the agents delegate on their own, run: volley setup --auto")
             return
         else:
-            answer = input(QUESTION % "\n".join("  %s" % rules.personal_file(a) for a in apps)).strip().lower()
+            answer = input(QUESTION).strip().lower()
             if answer not in ("", "y", "yes"):
                 print("Fine. They will delegate mainly when you ask.")
                 return
@@ -150,13 +186,14 @@ def set_auto(apps, auto):
             print(exc)
             continue
         if path:
-            print("%s %s" % ("Updated" if auto else "Removed our section from", path))
+            detail("%s %s" % ("Updated" if auto else "Removed our section from", path))
+    row(True if auto else None, "Sharing work", "On, without being asked" if auto else "Only when you ask")
 
 
 def remove_all():
+    title("Removing AgentVolley from your apps")
     for app in APPS:
         if installed(app):
-            print("== %s" % app)
             setup(app, remove=True)
     set_auto(APPS, False)
     print("\nDone. Quit and reopen the apps. To remove the program too: pip uninstall agentvolley")
@@ -167,21 +204,25 @@ def setup_all(auto=None):
     found = [app for app in APPS if installed(app)]
     if not found:
         raise core.VolleyError("Found neither Claude nor Antigravity on this computer.")
-    failed = 0
-    for app in found:
-        print("== %s" % app)
-        failed += bool(setup(app))
+    title("Connecting your apps")
+    failed = sum([bool(setup(app)) for app in found])
     set_auto(found, auto)
     ready = check_agents()
     if failed or not ready:
-        print("\nAlmost there. Fix the points above, then run `volley setup` again.")
+        print("\nAlmost there. Fix the points marked with \u2717, then run `volley setup` again.")
         return 1
-    print("\nDone. Quit and reopen Claude and Antigravity completely. Then open a project and ask, for example:\n"
-          "  Have Antigravity build a pricing page, and check it.")
+    print("\n" + paint("Ready. One last step: quit Claude and Antigravity completely, and open them again.", "1;32"))
+    print("Then open a project and ask, for example:\n\n  " + paint("Have Antigravity build a pricing page, and check it.", "36") + "\n")
     return 0
 
 
 def setup(app, remove=False):
+    code = _setup(app, remove)
+    row(not code, NAMES[app], ("Removed" if remove else "Connected") if not code else "Not finished, see above")
+    return code
+
+
+def _setup(app, remove):
     me = "antigravity" if app == "antigravity" else "claude"
     entry = {"command": sys.executable, "args": ["-m", "agentvolley", "mcp", "--as", me]}
     if app == "claude-code":
@@ -191,10 +232,12 @@ def setup(app, remove=False):
         subprocess.call([exe, "mcp", "remove", "--scope", "user", "agentvolley"],
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if remove:
-            print("Removed.")
             return 0
-        return subprocess.call([exe, "mcp", "add", "--scope", "user", "agentvolley", "--",
-                                entry["command"]] + entry["args"])
+        proc = subprocess.run([exe, "mcp", "add", "--scope", "user", "agentvolley", "--", entry["command"]] + entry["args"],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        said = proc.stdout.decode("utf-8", "replace").strip()
+        (print if proc.returncode else detail)(said)
+        return proc.returncode
     return max([setup_file(app, path, entry, remove) for path in config_paths(app)])
 
 
@@ -203,7 +246,7 @@ def setup_file(app, path, entry, remove):
     if remove and not path.exists():
         return 0
     if app == "claude-desktop" and not path.exists():
-        print("Note: no settings file existed yet, so a new one is created.")
+        detail("No settings file existed yet, so a new one is created.")
     if path.exists() and path.read_text(encoding="utf-8-sig").strip():
         try:
             data = json.loads(path.read_text(encoding="utf-8-sig"))
@@ -219,18 +262,21 @@ def setup_file(app, path, entry, remove):
             return 1
         if remove and "agentvolley" not in servers:
             return 0
+        if not remove and servers.get("agentvolley") == entry:
+            detail("Already in %s" % path)
+            return 0
         backup = path.with_name(path.name + time.strftime(".%Y%m%d-%H%M%S.bak"))
         shutil.copy2(path, backup)
-        print("Backup: %s" % backup)
+        detail("Backup: %s" % backup)
     if remove:
         data.get("mcpServers", {}).pop("agentvolley", None)
         core.write_json(path, data)
-        print("Removed agentvolley from %s" % path)
+        detail("Removed from %s" % path)
         return 0
     data.setdefault("mcpServers", {})["agentvolley"] = entry
     path.parent.mkdir(parents=True, exist_ok=True)
     core.write_json(path, data)
-    print("Added agentvolley to %s\nRestart the app to load it." % path)
+    detail("Added to %s" % path)
     return 0
 
 
@@ -294,57 +340,93 @@ def signed_in(agent):
         return None
 
 
-def check_agents():
+def check_agents(paths=False):
     """Is everything there that a first job needs? Offers to open the sign-in, which happens in the user's browser."""
-    print("\nChecking what you need")
+    title("Checking what you need")
     ready = True
-    if not shutil.which("git"):
-        ready = False
-        print("  Git: missing. Get it from https://git-scm.com/downloads")
+    git = shutil.which("git")
+    if not git or paths:
+        row(bool(git), "Git", "Found" if git else "Missing. Get it from https://git-scm.com/downloads")
+        ready = bool(git)
+        detail(git or "")
     for agent in agents.AGENTS:
-        name = agent.capitalize()
-        if not agents.base_command(agent):
+        name, base = NAMES[agent], agents.base_command(agent)
+        if not base:
             ready = False
-            print("  %s: the command line tool is missing (the desktop app alone is not enough). Install it with:\n"
-                  "    %s\n  then run `volley setup` again." % (name, agents.INSTALL[agent]))
+            row(False, name, "The command line tool is missing. The desktop app alone is not enough.")
+            print("      To install it, run:  %s" % agents.INSTALL[agent])
             continue
         state = signed_in(agent)
-        if state is False:
-            print("  %s: not signed in" % name)
-            if sys.stdin.isatty() and confirm("  Open the %s sign-in now?" % name, False, default=True):
-                subprocess.call(agents.base_command(agent) + agents.LOGIN[agent])
+        if state is False and not paths and sys.stdin.isatty():
+            row(False, name, "Not signed in")
+            if confirm("    Open the %s sign-in now?" % name, False, default=True):
+                subprocess.call(base + agents.LOGIN[agent])
                 state = signed_in(agent)
-        print("  %s: %s" % (name, {True: "ready", False: "NOT signed in. Run: " + agents.login_command(agent),
-                                   None: "found, but the sign-in could not be checked"}[state]))
+        row(state, name, {True: "Signed in", False: "Not signed in. Run:  " + agents.login_command(agent),
+                          None: "Found, but the sign-in could not be checked"}[state])
+        detail(" ".join(base))
         ready = ready and state is not False
     return ready
 
 
 def doctor(live):
-    healthy = bool(shutil.which("git"))
-    print("%-12s %s" % ("git", shutil.which("git") or "MISSING"))
-    for agent in agents.AGENTS:
-        base = agents.base_command(agent)
-        print("%-12s %s" % (agent, " ".join(base) if base else "MISSING"))
-        healthy = healthy and bool(base)
-        if base:
-            state = signed_in(agent)
-            healthy = healthy and state is not False
-            print("%-12s %s" % ("", {True: "signed in", None: "sign-in unknown",
-                                     False: "NOT SIGNED IN, run: " + agents.login_command(agent)}[state]))
-        if base and live:
-            print("  live test: waiting for an answer...", flush=True)
-            began = time.time()
-            passed, text = live_test(agent, base)
-            print("  live test: %s after %ds: %s" % ("ok" if passed else "FAILED", time.time() - began, text))
-            healthy = healthy and passed
-    show_connections()
-    if not live:
-        print("Run `volley doctor --live` to send one tiny test message to each agent.")
-    return 0 if healthy else 1
+    print(paint("AgentVolley %s" % __version__, "1"))
+    healthy = check_agents(paths=True)
+    connected = show_connections()
+    if live:
+        title("Live test")
+        for agent in agents.AGENTS:
+            base = agents.base_command(agent)
+            if base:
+                began = time.time()
+                passed, text = live_test(agent, base)
+                row(passed, NAMES[agent], "Answered in %d s" % (time.time() - began) if passed else "No answer: %s" % text)
+                healthy = healthy and passed
+    if not connected:
+        print("\nQuit the app that is not connected, run `volley setup`, and open it again.")
+    elif not healthy:
+        print("\nFix the points marked with \u2717, then run `volley doctor` again.")
+    else:
+        print("\n" + paint("Everything is ready.", "1;32"))
+    hint("More: `volley doctor --verbose` shows files and paths" + ("." if live else ", `--live` sends a tiny test message to each agent."))
+    return 0 if healthy and connected else 1
+
+
+RESULTS = {"accepted": True, "ready": True, "reviewed": True, "canceled": None, "running": None, "needs_input": None}
+
+
+def show_logs(days, errors):
+    events = log.read(days)
+    if errors:
+        bad = [e for e in events if e.get("level") in log.BAD]
+        title("Problems in the last %d days" % days)
+        for e in bad[-30:]:
+            row(False if e["level"] == "error" else None, e["time"][5:16].replace("T", " "), "%s%s" % (
+                "%s, %s: " % (e.get("project"), NAMES.get(e.get("to"), e.get("to"))) if e.get("job") else "", log.explain(e)))
+        if not bad:
+            print("  None.")
+    else:
+        jobs = log.handovers(events)
+        title("Handovers in the last %d days" % days)
+        if jobs:
+            hint("    %-12s %-23s %-20s %-14s %6s %6s" % ("When", "Who", "Project", "Result", "Time", "Rounds"))
+        for j in jobs[-30:]:
+            who = "%s to %s" % (NAMES.get(j["from"], "You"), NAMES.get(j["to"], j["to"]))
+            row(RESULTS.get(j["status"], False), j["time"][5:16].replace("T", " "), "%-23s %-20s %-14s %5.1fm %6d" % (
+                who, j["project"][:20], j["status"].replace("_", " "), j["seconds"] / 60, j["rounds"]), 12)
+        if jobs:
+            print("\n  %d handovers, %d accepted" % (len(jobs), sum(j["status"] == "accepted" for j in jobs)))
+        else:
+            print("  None yet.")
+    print()
+    hint("Kept only on this computer: %s" % log.folder())
+    return 0
 
 
 def main(argv=None):
+    global verbose
+    if sys.platform == "win32" and sys.stdout.isatty():
+        os.system("")  # switches older Windows consoles to understand colours
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
@@ -384,6 +466,11 @@ def main(argv=None):
     p.add_argument("--force", action="store_true", help="accept despite failed checks or scope")
     p.add_argument("--partial", action="store_true", help="take unfinished work")
     sub.add_parser("list", help="recent jobs")
+    p = sub.add_parser("logs", help="show what was handed over, and how it went")
+    p.add_argument("--errors", action="store_true", help="only the problems")
+    p.add_argument("--days", type=int, default=30)
+    p = sub.add_parser("report", help="make one file to share when something is wrong")
+    p.add_argument("--days", type=int, default=30)
     p = sub.add_parser("mcp", help="run the MCP server")
     p.add_argument("--as", dest="me", choices=agents.AGENTS)
     p = sub.add_parser("setup", help="connect Claude and Antigravity to AgentVolley")
@@ -394,9 +481,12 @@ def main(argv=None):
     p.add_argument("--remove", action="store_true", help="undo what setup did")
     p.add_argument("--project", action="store_true", help="only add rules to the project you are in")
     p.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+    p.add_argument("--verbose", action="store_true", help="show files and paths")
     p = sub.add_parser("doctor", help="check the installation")
-    p.add_argument("--live", action="store_true")
+    p.add_argument("--live", action="store_true", help="send one tiny test message to each agent")
+    p.add_argument("--verbose", action="store_true", help="show files and paths")
     a = parser.parse_args(argv)
+    verbose = getattr(a, "verbose", False)
     try:
         if a.cmd in ("status", "wait", "result") and not a.job:
             a.job = core.latest_job()
@@ -424,6 +514,13 @@ def main(argv=None):
             return code
         if a.cmd == "doctor":
             return doctor(a.live)
+        if a.cmd == "logs":
+            return show_logs(a.days, a.errors)
+        if a.cmd == "report":
+            text, path = log.report(a.days)
+            print(text)
+            print("\n" + paint("Saved. Nothing was sent.", "1;32") + " Read the file before you share it:\n  %s" % path)
+            return 0
         if a.cmd == "start":
             out = core.start(str(Path(a.repo).resolve()), a.goal, a.to, allowed_paths=a.allow, acceptance=a.accept_when,
                              checks=a.check, model=a.model, timeout_minutes=a.timeout, command=a.command, ignore_limit=a.ignore_limit)

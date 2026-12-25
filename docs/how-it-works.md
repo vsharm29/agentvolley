@@ -25,6 +25,7 @@ There is no server to keep running. The app starts a small helper, and each job 
 | Problem | What AgentVolley does |
 |---|---|
 | The worker says "done" but the tests fail | Runs the checks itself; the job becomes `checks_failed` |
+| The check fails only because a file that Git ignores is missing | Reports a possible false alarm. The lead agent may accept with a reason, which is saved |
 | A blocked action was skipped without an error | Adds a warning to the result |
 | Files changed outside the allowed paths | The job becomes `out_of_scope`, and the checks are not run |
 | The worker needs a decision | The job becomes `needs_input`, and your reply continues the same conversation |
@@ -37,7 +38,7 @@ Accepted work goes into your project folder, **never into a commit**. Nothing th
 
 ## Working on the same project at once
 
-The agent you talk to works in your project folder. The other one gets its own copy, including your uncommitted changes. Accepting combines the two, without a commit, branch or pull request:
+The agent you talk to works in your project folder. The other one gets its own copy, including your uncommitted changes, but without files that Git ignores, such as `.env`. It is told their names, never their content. Accepting combines the two, without a commit, branch or pull request:
 
 | Both changed | What happens |
 |---|---|
@@ -64,6 +65,7 @@ The agents do all of this for you. The commands are for looking under the hood.
 
 | Command | Purpose |
 |---|---|
+| `volley logs` / `volley report` | See the history of handovers, or make a file for a bug report |
 | `volley setup` / `volley doctor --live` | Connect the apps, or test both agents |
 | `volley setup --project` | Add delegation rules to the project you are in, for the whole team |
 | `volley setup --no-auto` / `--remove` | Stop delegating unasked, or undo everything setup did |

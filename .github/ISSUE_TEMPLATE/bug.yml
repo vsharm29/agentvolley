@@ -15,15 +15,9 @@ body:
     validations:
       required: true
   - type: textarea
-    id: versions
+    id: report
     attributes:
-      label: Versions
-      description: Operating system, and the output of `volley --version`, `agy --version` and `claude --version`
+      label: Report
+      description: Run `volley report` and paste the file it makes, or drag it in here. It has the versions and what went wrong, but no code or prompts. Please read it first.
     validations:
       required: true
-  - type: textarea
-    id: logs
-    attributes:
-      label: Logs
-      description: Output of `volley result JOB_ID`. Remove private information first.
-      render: shell

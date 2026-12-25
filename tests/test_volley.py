@@ -1,16 +1,20 @@
+import contextlib
+import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
-from agentvolley import agents, cli, core, limits, rules  # noqa: E402
+from agentvolley import acp, agents, cli, core, limits, log, mcp, rules  # noqa: E402
 
 FAKE = str(ROOT / "tests" / "fake_agent.py")
 CHECK = '"%s" check.py' % sys.executable
@@ -18,9 +22,10 @@ CHECK = '"%s" check.py' % sys.executable
 
 class Case(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True) if sys.version_info >= (3, 10) \
-            else tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        # Not TemporaryDirectory: on Windows a background process may still hold a file, and Python 3.12
+        # then retries until it ends in a RecursionError.
+        self.tmp = SimpleNamespace(name=tempfile.mkdtemp(prefix="volley-"))
+        self.addCleanup(shutil.rmtree, self.tmp.name, ignore_errors=True)
         base = Path(self.tmp.name).resolve()
         self.repo = base / "my repo"
         self.repo.mkdir()
@@ -62,6 +67,107 @@ class Case(unittest.TestCase):
         out = self.end(self.go("Make it good"))
         self.assertEqual((out["status"], out["files"]), ("ready", ["app/page.txt"]), out)
 
+    def with_ignored_data(self):
+        (self.repo / ".gitignore").write_text("data/\nbuild.out\n__pycache__/\n")
+        (self.repo / "data").mkdir()
+        (self.repo / "data/tax.json").write_text("{}")
+        (self.repo / "__pycache__").mkdir()
+        (self.repo / "__pycache__/x.pyc").write_text("x")
+        return '"%s" -c "open(\'data/tax.json\')"' % sys.executable
+
+    def test_false_alarm_for_want_of_an_ignored_file(self):
+        needs_data = self.with_ignored_data()
+        job = self.go("Build", checks=[CHECK, needs_data])
+        out = self.end(job)
+        self.assertEqual(out["status"], "checks_failed", out)
+        self.assertIn("may be a false alarm", out["next"])
+        self.assertIn("data/", out["next"])
+        task = (Path(core.read_json(core.job_dir(job) / "job.json")["tree"]) / ".volley/task.md").read_text(encoding="utf-8")
+        self.assertIn("`data/`", task)
+        self.assertNotIn("pycache", task)
+        for reason in (None, "", "ok"):
+            with self.assertRaisesRegex(core.VolleyError, "Pass a reason"):
+                core.accept(job, reason=reason)
+        done = core.accept(job, reason="data/tax.json is ignored, the code is right")
+        self.assertEqual(done["status"], "accepted")
+        self.assertIn("tax.json", done["next"])
+        self.assertTrue((self.repo / "app/page.txt").exists())
+        self.assertIn("ignored", core.result(job)["accepted_because"])
+
+    def test_a_reason_does_not_excuse_a_real_failure(self):
+        needs_data = self.with_ignored_data()
+        for checks in ([CHECK], [CHECK, needs_data]):  # one failure has nothing to do with the ignored file
+            job = self.go("BROKEN", checks=checks)
+            out = self.end(job)
+            self.assertEqual((out["status"], out["next"]), ("checks_failed", "Reply with what to fix."))
+            with self.assertRaisesRegex(core.VolleyError, "Cannot accept"):
+                core.accept(job, reason="I would like to have it anyway")
+
+    def test_deletes_and_renames_for_the_worker(self):
+        (self.repo / "old.txt").write_text("old")
+        (self.repo / "my pic.bin").write_bytes(bytes(range(256)))
+        (self.repo.parent / "outside.txt").write_text("keep")
+        out = self.end(self.go("MOVES"))
+        self.assertEqual(out["status"], "ready", out)
+        self.assertEqual(sorted(out["files"]), ["app/page.txt", "art/my pic.bin", "my pic.bin", "old.txt"])
+        warning = " ".join(out["warnings"])
+        for refused in ("../outside.txt", ".git", "art/x -> ../y"):
+            self.assertIn(refused, warning)
+        self.assertNotIn("gone.txt", warning)
+        core.accept(out["job_id"])
+        self.assertFalse((self.repo / "old.txt").exists() or (self.repo / "my pic.bin").exists())
+        self.assertEqual((self.repo / "art/my pic.bin").read_bytes(), bytes(range(256)))
+        self.assertTrue((self.repo.parent / "outside.txt").exists())
+
+    def test_deleting_outside_the_allowed_paths_is_out_of_scope(self):
+        (self.repo / "old.txt").write_text("old")
+        self.assertEqual(self.end(self.go("MOVES", allowed_paths=["app"]))["status"], "out_of_scope")
+
+    def test_only_antigravity_gets_the_file_tool_notes(self):
+        for to, told in (("antigravity", True), ("claude", False)):
+            job = self.go("Build", to)
+            self.end(job)
+            note = Path(core.read_json(core.job_dir(job) / "job.json")["tree"]) / ".volley"
+            self.assertEqual("moves.txt" in (note / "task.md").read_text(encoding="utf-8"), told)
+            self.assertEqual((note / "files.txt").read_text(encoding="utf-8").split("\n")[0], "check.py")
+
+    def test_both_positions_are_kept_when_claude_works_for_claude(self):
+        job = self.go("CRASH", "claude", sender="claude")
+        for _ in range(core.MAX_FIX_ROUNDS):
+            self.end(job)
+            core.reply(job, "again")
+        self.end(job)
+        self.assertEqual(core.reply(job, "still wrong")["positions"].keys(), {"claude (lead)", "claude (worker)"})
+
+    def test_more_time_after_a_timeout(self):
+        job = self.go("SLEEP", timeout_minutes=1)
+        folder = core.job_dir(job)
+        core.write_json(folder / "job.json", dict(core.read_json(folder / "job.json")))
+        core.cancel(job)
+        state = core.read_json(folder / "state.json")
+        core.write_json(folder / "state.json", dict(state, status="timed_out"))
+        with mock.patch.object(core, "_launch"):
+            core.reply(job, "go on")
+            self.assertEqual(core.read_json(folder / "job.json")["timeout_minutes"], 2)
+            core.write_json(folder / "state.json", dict(state, status="timed_out"))
+            core.reply(job, "go on", timeout_minutes=45)
+            self.assertEqual(core.read_json(folder / "job.json")["timeout_minutes"], 45)
+
+    def test_empty_folders_left_by_windows_are_cleared(self):
+        job = self.go("Build")
+        self.end(job)
+        core.accept(job)
+        tree = Path(core.read_json(core.job_dir(job) / "job.json")["tree"])
+        self.assertFalse(tree.exists())
+        tree.mkdir()
+        other = self.go("Build")
+        self.assertFalse(tree.exists())
+        self.end(other)
+        self.assertTrue(Path(core.read_json(core.job_dir(other) / "job.json")["tree"]).exists())
+        shutil.rmtree(core.job_dir(other))  # cleaning up old jobs by hand is allowed
+        self.end(self.go("Build"))
+        self.assertFalse((core.home() / "worktrees" / other).exists())
+
     def test_print_mode_fallback(self):
         self.with_print_mode()
         job = self.go("BROKEN")
@@ -85,6 +191,13 @@ class Case(unittest.TestCase):
         self.assertEqual(out["status"], "ready", out)
         for name in ("npm test", "Edit outside", "Edit git"):
             self.assertIn(name, out["warnings"][0])
+
+    def test_git_folder_is_protected_however_it_is_spelled(self):
+        folder = self.repo / "copy"
+        for name in ("a.txt", "new/b.txt", ".github/x.yml", ".gitignore"):
+            self.assertTrue(acp.inside(str(folder / name), folder), name)
+        for name in (".git", ".GIT/hooks/x", "sub/.Git./config", "../copy2/a.txt", "../a.txt", "."):
+            self.assertFalse(acp.inside(str(folder / name), folder), name)
 
     def test_replayed_history_is_ignored(self):
         job = self.go("NOTHING")
@@ -322,6 +435,7 @@ class Case(unittest.TestCase):
         self.assertEqual((now["status"], now["current_step"]), ("running", "Write slow.txt"))
         pid = int((core.home() / "worktrees" / job / "child.pid").read_text())
         self.assertEqual(core.cancel(job)["status"], "canceled")
+        self.assertFalse((core.home() / "worktrees" / job).exists())  # gone by the time we are told
         if os.name != "nt":
             time.sleep(0.3)
             state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], stdout=subprocess.PIPE).stdout.decode().strip()
@@ -441,6 +555,152 @@ class Case(unittest.TestCase):
             self.assertEqual(cli.setup("claude-desktop"), 0)
             for path in paths:
                 self.assertEqual(cli.connection(path), "connected; other servers: pi")
+
+    def events(self):
+        return [json.loads(line) for path in sorted(log.folder().glob("*.jsonl"))
+                for line in path.read_text(encoding="utf-8").splitlines()]
+
+    def test_the_log_tells_the_story_but_not_the_content(self):
+        job = self.go("BROKEN secret-plan", sender="claude")
+        self.end(job)
+        core.reply(job, "Make it good, hush-hush")
+        self.end(job)
+        core.accept(job)
+        story = [(e["event"], e.get("status"), e["level"]) for e in self.events()]
+        self.assertEqual(story, [("handover", None, "info"), ("result", "checks_failed", "warning"), ("reply", "running", "info"),
+                                 ("result", "ready", "info"), ("accepted", "accepted", "info")])
+        first, failed = self.events()[:2]
+        self.assertEqual((first["from"], first["to"], first["project"], first["job"]), ("claude", "antigravity", "my repo", job))
+        self.assertEqual((failed["checks"], failed["checks_failed"], failed["files"]), (1, 1, 1))
+        self.assertRegex(first["time"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$")
+        text = json.dumps(self.events())
+        for private in ("secret-plan", "hush-hush", "page.txt", "check.py", str(self.repo.parent)):
+            self.assertNotIn(private, text)
+        only = log.handovers(log.read(1))
+        self.assertEqual([(j["status"], j["rounds"]) for j in only], [("accepted", 2)])
+
+    def test_the_log_shows_disagreements_limits_and_crashes(self):
+        job = self.go("CRASH")
+        for _ in range(core.MAX_FIX_ROUNDS):
+            self.end(job)
+            core.reply(job, "again")
+        self.end(job)
+        core.reply(job, "still wrong")
+        core.cancel(job)
+        seen = [(e["event"], e["level"]) for e in self.events()]
+        self.assertIn(("needs_human", "warning"), seen)
+        self.assertEqual((seen.count(("result", "error")), seen[-1]), (4, ("closed", "info")))
+        self.assertIn("quota", self.events()[1]["error"])
+        with mock.patch.object(core, "status", side_effect=ZeroDivisionError("oops")):
+            mcp.handle("claude", {"method": "tools/call", "params": {"name": "volley_status", "arguments": {"job_id": job}}})
+        last = self.events()[-1]
+        self.assertEqual((last["event"], last["level"], last["error"]), ("error", "error", "ZeroDivisionError: oops"))
+        self.assertIn("mcp.py:", last["at"])
+        mcp.handle("claude", {"method": "tools/call", "params": {"name": "volley_status", "arguments": {"job_id": "v-0"}}})
+        self.assertEqual(self.events()[-1]["event"], "refused")
+
+    def test_private_things_are_taken_out_of_error_messages(self):
+        with mock.patch.object(Path, "home", return_value=Path("/home/bobby")):
+            for text, clean in (
+                    (r"open C:\Users\bobby\a\x.json failed", "open <path>/x.json failed"),
+                    ("No such file: '/home/bobby/My Docs/x.json'", "No such file: '<path>/x.json'"),
+                    (r"in E:\work\shop\src\a.py", r"in <project>\src\a.py"),
+                    ("Bobby has key sk-ant-api03-abcdefgh and ghp_abcdefghijkl", "<user> has key <secret> and <secret>"),
+                    ("Authorization: Bearer abc.def-123, password=hunter2", "Authorization: Bearer <secret>, password=<secret>"),
+                    ("see https://claude.ai/code/help, 3/4 done", "see https://claude.ai/code/help, 3/4 done")):
+                with self.subTest(text=text):
+                    self.assertEqual(log.clean(text, r"E:\work\shop"), clean)
+
+    def test_the_log_starts_with_the_jobs_that_are_already_there(self):
+        with mock.patch.dict(os.environ, {"VOLLEY_LOG": "0"}):
+            job = self.go("Build")
+            self.end(job)
+        self.assertFalse(log.folder().exists())
+        for _ in range(2):  # once is enough
+            log.write("hello")
+        self.assertEqual([(e["event"], e.get("job")) for e in self.events()],
+                         [("handover", job), ("result", job), ("hello", None), ("hello", None)])
+
+    def test_old_log_files_are_deleted(self):
+        log.folder().mkdir(parents=True)
+        for month in range(1, 13):
+            (log.folder() / ("2020-%02d.jsonl" % month)).write_text("{}\nbroken")
+        (log.folder() / "mine.txt").write_text("keep")
+        log.write("hello")
+        self.assertEqual(len(list(log.folder().glob("*.jsonl"))), log.KEEP_MONTHS)
+        self.assertTrue((log.folder() / "2020-12.jsonl").exists() and (log.folder() / "mine.txt").exists())
+        self.assertEqual([e["event"] for e in log.read(1)], ["hello"])
+
+    def test_a_broken_log_never_stops_the_work(self):
+        core.home().mkdir(parents=True, exist_ok=True)
+        log.folder().write_text("in the way")
+        job = self.go("Build")
+        self.assertEqual(self.end(job)["status"], "ready")
+        self.assertEqual(core.accept(job)["status"], "accepted")
+
+    def test_parallel_jobs_do_not_mix_their_lines(self):
+        code = "from agentvolley import log\nfor i in range(200): log.write('x', number=i, text='y' * 300)"
+        env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))
+        log.folder().mkdir(parents=True)
+        procs = [subprocess.Popen([sys.executable, "-c", code], env=env) for _ in range(4)]
+        self.assertEqual([p.wait(60) for p in procs], [0] * 4)
+        self.assertEqual(len(self.events()), 800)
+
+    def test_logs_and_report_on_the_command_line(self):
+        self.assertIn("None yet.", self.overview("logs")[1])
+        self.end(self.go("BROKEN", sender="claude"))
+        code, text, _ = self.overview("logs")
+        self.assertEqual(code, 0)
+        self.assertRegex(text, r"Claude to Antigravity +my repo +checks failed")
+        self.assertIn("checks failed (1 of 1)", self.overview("logs", "--errors")[1])
+        code, text, _ = self.overview("report")
+        self.assertIn("| claude to antigravity | 1 | 0 | 0 |", text)
+        self.assertIn("Nothing was sent", text)
+        saved = next((core.home() / "reports").glob("*.md")).read_text(encoding="utf-8")
+        self.assertIn("project-1", saved)
+        self.assertNotIn("my repo", saved)
+
+    def overview(self, *args):
+        """What the user sees, with a home folder of its own."""
+        base = Path(self.tmp.name)
+        config = base / "user/.gemini/config/mcp_config.json"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        shown = io.StringIO()
+        with mock.patch.object(Path, "home", return_value=base / "user"), mock.patch.object(cli, "in_project_venv", return_value=False), \
+                mock.patch.object(cli, "installed", side_effect=lambda app: app == "antigravity"), \
+                mock.patch("sys.stdin") as stdin, contextlib.redirect_stdout(shown):
+            stdin.isatty.return_value = False
+            code = cli.main(list(args))
+        return code, shown.getvalue(), config
+
+    def test_setup_and_doctor_are_short_and_plain(self):
+        code, text, config = self.overview("setup", "--auto")
+        self.assertEqual(code, 0, text)
+        self.assertRegex(text, r"\u2713 Antigravity +Connected")
+        self.assertRegex(text, r"\u2713 Claude +Signed in")
+        self.assertLess(len(text.splitlines()), 18, text)
+        for clutter in (str(config), ".bak", "\033["):  # no paths, and no colour codes when it is not a terminal
+            self.assertNotIn(clutter, text)
+        code, text, _ = self.overview("doctor")
+        self.assertEqual(code, 0, text)
+        self.assertIn("Everything is ready.", text)
+        self.assertNotIn(str(config), text)
+        self.assertIn(str(config), self.overview("doctor", "--verbose")[1])
+
+    def test_setup_twice_leaves_no_second_backup(self):
+        _, _, config = self.overview("setup", "--no-auto")
+        config.write_text('{"mcpServers": {}}')
+        for _ in range(3):
+            self.assertEqual(self.overview("setup", "antigravity")[0], 0)
+        self.assertEqual(len(list(config.parent.glob("*.bak"))), 1)
+
+    def test_doctor_says_what_to_do(self):
+        code, text, _ = self.overview("doctor")
+        self.assertEqual(code, 1)
+        self.assertRegex(text, r"\u2717 Antigravity +Not connected")
+        self.assertIn("run `volley setup`", text)
+        with mock.patch.dict(os.environ, {"FAKE_SIGNED_OUT": "1"}):
+            self.assertIn("Not signed in. Run:", self.overview("doctor")[1])
 
     def test_setup_project(self):
         (self.repo / "CLAUDE.md").write_text("# Ours\n")

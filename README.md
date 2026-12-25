@@ -14,10 +14,6 @@
   Ask one. It gives part of the work to the other, checks it, and hands you the result.
 </p>
 
-<p align="center">
-  <img src="docs/images/demo.gif" alt="A request is typed in Claude. Claude and Antigravity split it, Claude sends back six faults, and the finished solar system runs." width="100%">
-</p>
-
 ## Prerequisites
 
 - [Python](https://www.python.org/downloads/) 3.10 or newer
@@ -60,9 +56,9 @@ Open a project that uses Git, and send this prompt to Claude:
 Build an interactive 3D solar system that shows where the planets really are on any date. Add tests.
 ```
 
-**Result** ([open the live demo](https://vsharm29.github.io/agentvolley/examples/solar-system/)):
+<a href="https://vsharm29.github.io/agentvolley/examples/solar-system/"><img src="docs/images/demo.gif" alt="A request is typed in Claude. Claude and Antigravity split it, Claude sends back six faults, and the finished solar system runs." width="100%"></a>
 
-<a href="https://vsharm29.github.io/agentvolley/examples/solar-system/"><img src="docs/images/solar-system.jpg" alt="A 3D solar system with all eight planets, their orbits, a timeline, and a card with facts about Saturn" width="100%"></a>
+**[Open the live demo](https://vsharm29.github.io/agentvolley/examples/solar-system/)**
 
 | Claude | Antigravity |
 |---|---|
@@ -117,7 +113,13 @@ Run `volley doctor`. It shows what is connected and whether you are signed in. T
 - `volley` is not found: open a new terminal, or run `python -m agentvolley setup`.
 - Not signed in: run `volley setup` again. The desktop apps have their own sign-in, so being signed in there is not enough.
 
-Still stuck? See [troubleshooting](docs/troubleshooting.md) or [open an issue](https://github.com/vsharm29/agentvolley/issues).
+Still stuck? See [troubleshooting](docs/troubleshooting.md) or [open an issue](https://github.com/vsharm29/agentvolley/issues). `volley report` makes a file you can add to it, or give to your own agent to find the problem.
+</details>
+
+<details>
+<summary><b>Can I see what was handed over?</b></summary>
+
+Yes. `volley logs` shows the history, and `volley logs --errors` only the problems. It stays on your computer, and never holds your prompts or your code.
 </details>
 
 <details>

@@ -1,6 +1,6 @@
 # Solar system
 
-![A 3D solar system with all eight planets, their orbits, a timeline, and a card with facts about Saturn](../../docs/images/solar-system.jpg)
+![A request is typed in Claude. Claude and Antigravity split it, Claude sends back six faults, and the finished solar system runs.](../../docs/images/demo.gif)
 
 **[Open the live demo](https://vsharm29.github.io/agentvolley/examples/solar-system/)**
 
