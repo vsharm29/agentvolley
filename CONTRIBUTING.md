@@ -22,7 +22,7 @@ The tests use a stand-in agent, so they need no accounts and cost nothing.
 
 1. Branch from `main`, using one of these prefixes: `feat/`, `fix/`, `docs/`, `chore/`. Example: `fix/windows-cancel`.
 2. Open a pull request into `main`. Keep it to one topic.
-3. The tests must pass on Windows, macOS and Linux.
+3. The tests must pass. Pull requests are tested on Linux, and releases on Linux and Windows.
 4. Pull requests are squash-merged. The title becomes the commit message, so write it as `fix: stop child processes on Windows`.
 
 ## Guidelines
@@ -42,6 +42,6 @@ The tests use a stand-in agent, so they need no accounts and cost nothing.
 
 1. Change the version in `src/agentvolley/__init__.py`. It is the only place.
 2. In `CHANGELOG.md`, move the entries from *Unreleased* to the new version, with the date.
-3. When the tests on `main` have passed, tag it: `git tag v0.1.1 && git push origin v0.1.1`.
+3. After merging, tag `main`: `git tag v0.1.1 && git push origin v0.1.1`.
 
 The release workflow then tests, builds and publishes to PyPI. A version can never be used twice, even after deleting it. Changes to documentation alone do not need a release.
