@@ -64,6 +64,17 @@ class Case(unittest.TestCase):
         core.reply(job, "Make it good")
         self.assertEqual(self.end(job)["status"], "ready")
 
+    def test_a_refused_command_does_not_end_the_job(self):
+        out = self.end(self.go("HASTY", command="goal"))
+        self.assertEqual((out["status"], out["files"]), ("ready", ["app/page.txt"]), out)
+        self.assertIn("Get-ChildItem", out["warnings"][0])
+
+    def test_first_message_forbids_commands_only_for_antigravity(self):
+        self.assertIn("Do not run any shell command", agents.prompt("antigravity", "goal"))
+        self.assertNotIn("shell command", agents.prompt("claude"))
+        with mock.patch.dict(os.environ, {"VOLLEY_AGY_COMMANDS": "1"}):
+            self.assertNotIn("shell command", agents.prompt("antigravity"))
+
     def test_only_file_work_inside_the_worktree_is_allowed(self):
         out = self.end(self.go("RULES"))
         self.assertEqual(out["status"], "ready", out)

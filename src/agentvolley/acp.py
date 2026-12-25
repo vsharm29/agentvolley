@@ -5,6 +5,7 @@ loads them in the background, and it lets us refuse one action without ending th
 """
 import json
 import os
+import re
 from pathlib import Path
 
 FILE_ACTIONS = ("read", "search", "edit", "delete", "move")
@@ -15,7 +16,7 @@ class AcpError(Exception):
 
 
 def inside(path, folder):
-    path = Path(path)
+    path = Path(re.sub(r"^/(?=[A-Za-z]:)", "", path) if os.name == "nt" else path)  # agy also writes /C:/folder
     if not path.is_absolute():
         path = Path(folder) / path
     path, folder = os.path.normcase(path.resolve()), os.path.normcase(Path(folder).resolve())
@@ -30,6 +31,7 @@ class Client:
         self.live = False  # false while an old conversation is replayed
         self.text = []
         self.said = set()
+        self.refused = 0  # in the current turn
 
     def _send(self, message):
         self.proc.stdin.write(json.dumps(dict(message, jsonrpc="2.0")).encode("utf-8") + b"\n")
@@ -89,6 +91,7 @@ class Client:
             isinstance(p, str) and inside(p, self.cwd) for p in places)
         wanted = ("allow_once",) if allowed else ("reject_once", "reject_always")
         if not allowed:
+            self.refused += 1
             self.reader.blocked.append(str(tool.get("title") or tool.get("kind") or "tool")[:120])
         for option in params.get("options") or []:
             if option.get("kind") in wanted:
@@ -126,6 +129,8 @@ class Client:
 
     def prompt(self, session, text):
         self.live = True
+        self.refused = 0
+        self.text = []
         done = self.call("session/prompt", sessionId=session, prompt=[{"type": "text", "text": text}])
         self.reader.final = "".join(self.text).strip()
         self.reader.ok = done.get("stopReason") == "end_turn"

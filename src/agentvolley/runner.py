@@ -12,6 +12,9 @@ from pathlib import Path
 from . import acp, agents, core, limits
 
 
+MAX_NUDGES = 3
+
+
 def kill_tree(proc):
     if os.name == "nt":
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], stdout=subprocess.DEVNULL,
@@ -105,7 +108,13 @@ class Round:
                         try:
                             client = acp.Client(proc, reader, record)
                             session = client.open(job["tree"], self.state.get("session"), job["model"])
-                            client.prompt(session, agents.prompt(job.get("command")))
+                            client.prompt(session, agents.prompt(job["to"], job.get("command")))
+                            notes = [Path(job["tree"]) / ".volley" / n for n in ("result.md", "question.md", "dispute.md")]
+                            for _ in range(MAX_NUDGES):  # agy ends its turn when one action is refused
+                                if not client.refused or not reader.ok or any(n.exists() for n in notes) \
+                                        or limits.from_reply(reader.final):
+                                    break
+                                client.prompt(session, agents.CONTINUE)
                         except (acp.AcpError, OSError, ValueError) as exc:
                             reader.ok, reader.error = False, str(exc)
                         hang_up(proc)

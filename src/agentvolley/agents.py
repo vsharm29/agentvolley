@@ -29,8 +29,15 @@ def base_command(agent):
     return [found] if found else None
 
 
-def prompt(command=None):
-    return "/%s %s" % (command, PROMPT) if command else PROMPT
+# Said in the first message, because agy may ask for a command while it is still opening the task.
+FILES_ONLY = " Use only your file tools. Do not run any shell command, not even to list files, because it will be refused."
+CONTINUE = "That was refused, as expected: commands and other tools that need approval are not available here." + FILES_ONLY \
+    + " Continue the task from .volley/task.md now and finish it, then write .volley/result.md."
+
+
+def prompt(agent, command=None):
+    text = PROMPT + (FILES_ONLY if agent == "antigravity" and not os.environ.get("VOLLEY_AGY_COMMANDS") else "")
+    return "/%s %s" % (command, text) if command else text
 
 
 def uses_acp(agent):
@@ -60,7 +67,7 @@ def build_command(agent, timeout_minutes, session=None, model=None, command=None
             cmd += ["--resume", session]
     if model:
         cmd += ["--model", model]
-    return cmd + ["-p", prompt(command)]
+    return cmd + ["-p", prompt(agent, command)]
 
 
 def _dig(obj, *names):

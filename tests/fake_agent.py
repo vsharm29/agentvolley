@@ -128,6 +128,13 @@ if task.startswith("# Review"):
 if "NOTHING" in task or "DENIED" in task:
     done()
     sys.exit(0)
+if "HASTY" in task and chat:  # like the real agy: a refused command ends the turn, twice here
+    for number in range(2):
+        assert not permission("execute", "Get-ChildItem")
+        send({"id": prompt_id, "result": {"stopReason": "end_turn"}})
+        ask = json.loads(sys.stdin.readline())
+        assert ask["method"] == "session/prompt" and "Continue the task" in ask["params"]["prompt"][0]["text"], ask
+        prompt_id = ask["id"]
 if "RULES" in task:
     outside = str(Path.cwd().parent / "other.txt")
     answers = [permission("edit", "Edit", str(Path.cwd() / "app" / "x")), permission("execute", "npm test"),
