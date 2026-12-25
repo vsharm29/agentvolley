@@ -294,7 +294,9 @@ class Case(unittest.TestCase):
 
         try:
             self.assertIn("instructions", ask("initialize", protocolVersion="2025-06-18"))
-            self.assertEqual(len(ask("tools/list")["tools"]), 9)
+            listed = {t["name"]: t["description"] for t in ask("tools/list")["tools"]}
+            self.assertEqual(len(listed), 9)
+            self.assertIn("Hand a coding task to Claude", listed["volley_start"])  # enough to be found without a hint
             out = ask("tools/call", name="volley_start", arguments={"repo": str(self.repo), "goal": "Build", "checks": [CHECK]})
             job = json.loads(out["content"][0]["text"])
             self.assertEqual(job["to"], "claude")  # Antigravity's default partner

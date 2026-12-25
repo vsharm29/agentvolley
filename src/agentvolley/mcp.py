@@ -36,10 +36,15 @@ def _tool(name, description, properties, required, read_only=False):
 
 def tools(me):
     other = {"claude": "antigravity", "antigravity": "claude"}.get(me)
+    name = (other or "another agent").capitalize()
     job = {"job_id": {"type": "string"}}
     texts = {"type": "array", "items": {"type": "string"}}
     return [
-        _tool("volley_start", "Give a coding task to another agent. Returns a job id at once.", {
+        _tool("volley_start", "Hand a coding task to %s, which works in the background in its own copy of the project. Use it when "
+              "the user mentions %s, delegating or a second agent, and also unprompted when a larger task has a self-contained "
+              "part (a page, tests, boilerplate, bulk edits) that can run while you do the rest. Not for small tasks. Project "
+              "rules in AGENTS.md or CLAUDE.md come first. Tell the user when you delegate. Returns a job id at once; "
+              "follow it with volley_wait and do not end your reply while it is open." % (name, name), {
             "repo": {"type": "string", "description": "Absolute path of the git repository"},
             "goal": {"type": "string", "description": "Everything the worker needs to know. It cannot see this chat."},
             "to": {"type": "string", "enum": ["antigravity", "claude"],
@@ -50,7 +55,8 @@ def tools(me):
             "model": {"type": "string"},
             "timeout_minutes": {"type": "integer", "minimum": 1, "maximum": 240, "default": 30},
         }, ["repo", "goal"] + ([] if other else ["to"])),
-        _tool("volley_review", "Ask another agent to review the current changes, without letting it change anything.", {
+        _tool("volley_review", "Ask %s for a second opinion on the current changes. It cannot change your files. Use it when the user wants work "
+              "verified, reviewed or double-checked by the other agent, or when the project rules ask for it." % name, {
             "repo": {"type": "string", "description": "Absolute path of the git repository"},
             "focus": {"type": "string", "description": "What was asked for and what to look at. It cannot see this chat."},
             "to": {"type": "string", "enum": ["antigravity", "claude"],
