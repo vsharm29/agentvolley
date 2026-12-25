@@ -138,7 +138,7 @@ class Round:
     def snapshot(self):
         """Save the patch before checks run, so build output never gets in."""
         tree, base = self.job["tree"], self.job["base"]
-        core.git(tree, "add", "-A", "--", ".", ":(exclude).volley")
+        core.stage_all(tree)
         patch = core.git(tree, "diff", "--cached", "--binary", "--no-color", "--no-ext-diff", "--no-textconv",
                          "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", base, raw=True)
         (self.folder / "changes.patch").write_bytes(patch)

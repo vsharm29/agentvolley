@@ -57,6 +57,11 @@ class Case(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    def test_a_project_that_ignores_our_folder(self):
+        (self.repo / ".gitignore").write_text(".volley/\n")
+        out = self.end(self.go("Make it good"))
+        self.assertEqual((out["status"], out["files"]), ("ready", ["app/page.txt"]), out)
+
     def test_print_mode_fallback(self):
         self.with_print_mode()
         job = self.go("BROKEN")

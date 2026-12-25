@@ -205,13 +205,20 @@ def start(repo, goal, to, sender="the user", allowed_paths=None, acceptance=None
         "checks": checks, "model": model, "timeout_minutes": timeout_minutes, "command": command})
 
 
+def stage_all(root, env=None):
+    """Stage everything except our own notes. Git refuses an exclude pattern for a folder that is
+    already in .gitignore, so the notes are taken out again afterwards."""
+    git(root, "add", "-A", "--", ".", env=env)
+    git(root, "reset", "-q", "HEAD", "--", ".volley", env=env)
+
+
 def _snapshot(root):
     """A commit of the checkout as it is now, new files included. Touches neither files nor index."""
     index = _temp_index()
     env = dict(IDENTITY, GIT_INDEX_FILE=str(index))
     try:
         git(root, "read-tree", "HEAD", env=env)
-        git(root, "add", "-A", "--", ".", ":(exclude).volley", env=env)
+        stage_all(root, env)
         return git(root, "commit-tree", git(root, "write-tree", env=env), "-p", "HEAD", "-m", "volley", env=env)
     finally:
         _drop(index)
