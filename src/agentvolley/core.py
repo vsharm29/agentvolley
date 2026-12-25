@@ -129,7 +129,17 @@ def _bullets(items, empty):
     return "\n".join("- %s" % i for i in items) if items else empty
 
 
-def _open_repo(repo, to, timeout_minutes, model):
+def _check_limit(agent, ignore=False):
+    from . import limits  # limits needs this module
+    entry = None if ignore else limits.blocked_until(agent)
+    if entry:
+        when = limits.clock(entry["until"]) if entry["known"] else "an unknown time"
+        raise VolleyError("%s has used up its plan until %s. Do this work yourself and tell the user. If they asked for a "
+                          "second opinion or for this agent in particular, ask them what to do. Use ignore_limit only if the "
+                          "user says the limit is gone." % (agent.capitalize(), when))
+
+
+def _open_repo(repo, to, timeout_minutes, model, ignore_limit=False):
     """Everything that must be true before a job may exist."""
     if to not in agents.AGENTS:
         raise VolleyError("'to' must be one of: %s" % ", ".join(agents.AGENTS))
@@ -147,6 +157,7 @@ def _open_repo(repo, to, timeout_minutes, model):
         agents.build_command(to, timeout_minutes, model=model)
     except (RuntimeError, ValueError) as exc:
         raise VolleyError(str(exc))
+    _check_limit(to, ignore_limit)
     limit = int(os.environ.get("VOLLEY_MAX_JOBS", "4"))
     if sum(j["status"] in ACTIVE for j in list_jobs(limit=200)) >= limit:
         raise VolleyError("%d jobs are already running. Wait for one or cancel it." % limit)
@@ -172,12 +183,16 @@ def _minutes(value):
 
 
 def start(repo, goal, to, sender="the user", allowed_paths=None, acceptance=None,
-          checks=None, model=None, timeout_minutes=30):
+          checks=None, model=None, timeout_minutes=30, command=None, ignore_limit=False):
     if not goal or not goal.strip():
         raise VolleyError("goal is empty")
+    if command:
+        command = command.strip().lstrip("/").lower()
+        if to != "antigravity" or command not in agents.COMMANDS:
+            raise VolleyError("command must be one of %s, and only works with antigravity." % ", ".join(agents.COMMANDS))
     allowed_paths, acceptance, checks = allowed_paths or [], acceptance or [], checks or []
     timeout_minutes = _minutes(timeout_minutes)
-    root, base = _open_repo(repo, to, timeout_minutes, model)
+    root, base = _open_repo(repo, to, timeout_minutes, model, ignore_limit)
     if git(root, "status", "--porcelain", "--untracked-files=normal"):
         base = _snapshot(root)  # let the worker see work that is not committed yet
     task = TASK.format(sender=sender, goal=goal.strip(), commands=_commands(to),
@@ -186,7 +201,7 @@ def start(repo, goal, to, sender="the user", allowed_paths=None, acceptance=None
                        checks=", ".join("`%s`" % c for c in checks) or "(none given)")
     return _create(root, base, task, {
         "kind": "edit", "to": to, "from": sender, "goal": goal.strip(), "allowed_paths": allowed_paths,
-        "checks": checks, "model": model, "timeout_minutes": timeout_minutes})
+        "checks": checks, "model": model, "timeout_minutes": timeout_minutes, "command": command})
 
 
 def _snapshot(root):
@@ -209,10 +224,11 @@ def _review_diff(root, since, snapshot):
     return {"changes.diff": diff}
 
 
-def review(repo, to, focus="", sender="the user", since="HEAD", model=None, timeout_minutes=20):
+def review(repo, to, focus="", sender="the user", since="HEAD", model=None, timeout_minutes=20,
+           ignore_limit=False):
     """Ask an agent for an opinion on the current state of the checkout. Changes nothing."""
     timeout_minutes = _minutes(timeout_minutes)
-    root, _ = _open_repo(repo, to, timeout_minutes, model)
+    root, _ = _open_repo(repo, to, timeout_minutes, model, ignore_limit)
     if since.startswith("-"):
         raise VolleyError("invalid 'since'")
     since = git(root, "rev-parse", "--verify", since + "^{commit}")
@@ -283,6 +299,8 @@ def status(job_id):
         out["health"], hint = _health(state, out)
         if hint:
             out["hint"] = hint
+    if state.get("resets"):
+        out["resets"] = state["resets"]
     if state.get("question"):
         out["question"] = state["question"]
     return out
@@ -298,6 +316,9 @@ def wait(job_id, seconds):
 
 
 NEXT = {
+    "limit_reached": "The other agent's plan is used up. Do not retry before the reset and never agree to paid usage. Read the "
+                     "unfinished work in the patch, take what is good with accept and partial=true, finish the rest yourself, "
+                     "and tell the user. Ask the user first if this was a review or if they wanted this agent in particular.",
     "reviewed": "This is an opinion, so check each point against the code. Fix what is right. If you disagree, reply with evidence.",
     "needs_human": "Stop. Show the user both positions, fairly and briefly, and ask them to decide. Then reply with "
                    "user_decision set to their answer.",
@@ -326,7 +347,7 @@ def result(job_id):
     return out
 
 
-def reply(job_id, message=None, user_decision=None):
+def reply(job_id, message=None, user_decision=None, ignore_limit=False):
     folder = job_dir(job_id)
     job, state = read_json(folder / "job.json"), read_json(folder / "state.json")
     current = status(job_id)["status"]
@@ -342,11 +363,12 @@ def reply(job_id, message=None, user_decision=None):
     message = user_decision if decided else message
     if not message or not message.strip():
         raise VolleyError("message is empty")
+    _check_limit(job["to"], ignore_limit)
     answering = current == "needs_input"
     if decided:
         state.update(fixes=0, answers=0)
     counter, limit = ("answers", MAX_ANSWERS) if answering else ("fixes", MAX_FIX_ROUNDS)
-    if state[counter] >= limit:
+    if state[counter] >= limit and current != "limit_reached":
         state.update(status="needs_human", positions={
             job["from"]: message.strip()[:2000],
             job["to"]: state.get("dispute") or state.get("question") or state.get("summary")
@@ -355,9 +377,10 @@ def reply(job_id, message=None, user_decision=None):
         return result(job_id)
     state = {"status": "queued", "round": state["round"] + 1, "fixes": state["fixes"], "answers": state["answers"],
              "session": state.get("session"), "heartbeat": time.time()}
-    state[counter] += 1
+    state[counter] += current != "limit_reached"  # running out is nobody's mistake
     review_job = job.get("kind") == "review"
     title = "The user has decided. Follow this:" if decided else "Answer to your question:" if answering else \
+        "You were cut off by a usage limit. Your files are as you left them. Continue:" if current == "limit_reached" else \
         "The author answers your review. The files and the diff are up to date:" if review_job else \
         "Your work was reviewed. Fix this:"
     goal = "%s\n\n%s\n\n## Original request\n%s" % (title, message.strip(), job["goal"])
@@ -445,12 +468,18 @@ def _merge(root, job_id, commits, drafts):
         remove_tree({"repo": root, "tree": str(place)})
 
 
-def accept(job_id, force=False):
+def accept(job_id, force=False, partial=False):
     """Combine the verified work with the user's checkout as it is now. Never commits."""
     folder = job_dir(job_id)
     job, state = read_json(folder / "job.json"), read_json(folder / "state.json")
     current = status(job_id)["status"]
-    if current != "ready" and not (force and current in ("checks_failed", "out_of_scope")):
+    unfinished = partial and current in ("limit_reached", "timed_out", "failed", "lost") and job.get("kind") != "review"
+    if unfinished:
+        outside = [f for f in state.get("files") or [] if not in_scope(f, job["allowed_paths"])]
+        if not state.get("files") or outside:
+            raise VolleyError("There is no unfinished work to take." if not outside else
+                              "The unfinished work touches files outside the allowed paths: %s" % ", ".join(outside[:20]))
+    elif current != "ready" and not (force and current in ("checks_failed", "out_of_scope")):
         raise VolleyError("Cannot accept a job that is '%s'." % current)
     root, index = job["repo"], _temp_index()
     try:
@@ -482,7 +511,9 @@ def accept(job_id, force=False):
     mixed = git(root, "rev-parse", now + "^{tree}") != git(root, "rev-parse", job["base"] + "^{tree}")
     out = {"job_id": job_id, "status": "accepted", "files": state.get("files", []),
            "note": "The changes are in %s, not committed." % root}
-    if mixed:
+    if unfinished:
+        out["next"] = "This work is unfinished and was never checked. Complete it, then run the checks."
+    elif mixed:
         out["next"] = "The project changed while the job ran, and both sets of changes were combined. Run the checks again."
     return out
 

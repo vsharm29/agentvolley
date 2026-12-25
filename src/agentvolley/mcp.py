@@ -2,12 +2,15 @@
 import json
 import sys
 
-from . import __version__, core, rules
+from . import __version__, agents, core, rules
 
 PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 INSTRUCTIONS = """AgentVolley hands a whole coding task to another agent, which works in the background in its own git worktree.
 - Delegate when the user asks for it, or when part of a larger task is self-contained (UI, tests, boilerplate, bulk edits).
 - Do a task yourself if explaining it would take about as long as doing it. Keep architecture, security and risky business logic yourself.
+- limit_reached means the other agent's plan is used up. Finish the work yourself and say so. Do not retry before the
+  reset, and never agree to paid usage or credits for the user.
+- If your own plan runs out, the job still finishes. When the user continues the chat, pick it up with volley_list.
 - Rules about delegation in the project (AGENTS.md, CLAUDE.md, GEMINI.md) come before these.
 - When the user states a lasting wish about delegation ("never give the order code to Antigravity"), follow it and ask
   once: "Should I remember this for this project?" After a yes, call volley_remember. Never call it without that yes.
@@ -60,6 +63,13 @@ def tools(me):
             "checks": dict(texts, description="Shell commands that prove it, e.g. pytest -q. They run on this computer."),
             "model": {"type": "string"},
             "timeout_minutes": {"type": "integer", "minimum": 1, "maximum": 240, "default": 30},
+            "ignore_limit": {"type": "boolean", "description": "Only if the user says a reported usage limit is gone"},
+            **({} if other == "claude" else {"command": {
+                "type": "string", "enum": list(agents.COMMANDS),
+                "description": "Run the task with one of Antigravity's own commands. goal: keeps working until the goal is "
+                               "met; use it when the user says so, or for a long task whose 'done' is easy to verify. boost "
+                               "(several agents think hard) and teamwork (an agent team for big projects) use much more of "
+                               "the user's plan, so only when the user asks for them."}}),
         }, ["repo", "goal"] + ([] if other else ["to"])),
         _tool("volley_review", "Ask %s for a second opinion on the current changes. It cannot change your files. Use it when the user wants work "
               "verified, reviewed or double-checked by the other agent, or when the project rules ask for it." % name, {
@@ -70,6 +80,7 @@ def tools(me):
             "since": {"type": "string", "description": "Compare with this commit or branch. Default HEAD: uncommitted work."},
             "model": {"type": "string"},
             "timeout_minutes": {"type": "integer", "minimum": 1, "maximum": 240, "default": 20},
+            "ignore_limit": {"type": "boolean", "description": "Only if the user says a reported usage limit is gone"},
         }, ["repo", "focus"] + ([] if other else ["to"])),
         _tool("volley_status", "Progress and health of one job: is the other agent working, quiet or stuck?", job, ["job_id"], True),
         _tool("volley_wait", "Wait up to 45 seconds for a job to finish.",
@@ -77,8 +88,10 @@ def tools(me):
         _tool("volley_result", "Outcome of a finished job: files, check results, warnings and patch path.", job, ["job_id"], True),
         _tool("volley_reply", "Answer a question, ask for fixes or dispute a review, in the same conversation.",
               dict(job, message={"type": "string"}, user_decision={
-                  "type": "string", "description": "Only for needs_human: what the user decided, in their words."}), ["job_id"]),
-        _tool("volley_accept", "Combine verified work with the project folder. Does not commit.", job, ["job_id"]),
+                  "type": "string", "description": "Only for needs_human: what the user decided, in their words."},
+                  ignore_limit={"type": "boolean", "description": "Only if the user says a reported usage limit is gone"}), ["job_id"]),
+        _tool("volley_accept", "Combine verified work with the project folder. Does not commit.",
+              dict(job, partial={"type": "boolean", "description": "Take unfinished work after limit_reached, timed_out or failed"}), ["job_id"]),
         _tool("volley_cancel", "Stop a job and discard its work.", job, ["job_id"]),
         _tool("volley_remember", "Save a delegation rule in the project's AGENTS.md, so both agents follow it in every session. "
               "Only after the user agreed to save it.",
@@ -97,11 +110,11 @@ def call(me, name, args):
     if name == "volley_wait":
         return core.wait(args["job_id"], max(1, min(int(args.get("seconds", 45)), 45)))
     if name == "volley_accept":
-        return core.accept(args["job_id"])  # force is for humans, on the command line
+        return core.accept(args["job_id"], partial=bool(args.get("partial")))  # force is for humans, on the command line
     if name == "volley_remember":
         return rules.project_rule(args["repo"], args["rule"], bool(args.get("forget")))
     if name == "volley_reply":
-        return core.reply(args["job_id"], args.get("message"), args.get("user_decision"))
+        return core.reply(args["job_id"], args.get("message"), args.get("user_decision"), bool(args.get("ignore_limit")))
     simple = {"volley_status": core.status, "volley_result": core.result, "volley_cancel": core.cancel}
     if name in simple:
         return simple[name](args["job_id"])

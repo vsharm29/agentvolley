@@ -10,7 +10,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
-from agentvolley import agents, cli, core, rules  # noqa: E402
+from agentvolley import agents, cli, core, limits, rules  # noqa: E402
 
 FAKE = str(ROOT / "tests" / "fake_agent.py")
 CHECK = '"%s" check.py' % sys.executable
@@ -164,6 +164,47 @@ class Case(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-qm", "second")
         self.assertEqual(self.end(core.review(str(self.repo), "claude", since="HEAD~1")["job_id"])["verdict"], "approve")
+
+    def test_usage_limit_in_both_directions(self):
+        for to in agents.AGENTS:
+            with self.subTest(to=to):
+                job = self.go("LIMIT", to, allowed_paths=["app"])
+                out = self.end(job)
+                self.assertEqual((out["status"], out["files"]), ("limit_reached", ["app/page.txt"]), out)
+                self.assertRegex(out["resets"], r"\d\d:\d\d")
+                for again in (lambda: self.go("x", to), lambda: core.reply(job, "go on")):
+                    with self.assertRaisesRegex(core.VolleyError, "used up its plan"):
+                        again()
+                with self.assertRaises(core.VolleyError):
+                    core.accept(job)
+                self.assertIn("unfinished", core.accept(job, partial=True)["next"])
+                self.assertEqual((self.repo / "app/page.txt").read_text(), "half")
+                self.git("clean", "-fdq")
+
+    def test_work_goes_on_after_the_limit(self):
+        job = self.go("LIMIT")
+        self.end(job)
+        core.reply(job, "Go on", ignore_limit=True)
+        out = self.end(job)
+        self.assertEqual((out["status"], out["fix_rounds_used"]), ("ready", 0))
+        self.assertIsNone(limits.blocked_until("antigravity"))  # success clears the memory of the limit
+
+    def test_limit_wording(self):
+        self.assertEqual(limits.reset_in("Resets in 1d2h3m4s."), 93784)
+        for text in ("I built the page. It shows when a quota is reached.", "Quota reached is now a status in app.py.", "", None):
+            self.assertIsNone(limits.from_reply(text), text)
+        self.assertTrue(limits.from_reply("\u26a0 Third-party quota reached. Resets in 14s."))
+        self.assertTrue(limits.from_error("claude", "You've hit your session limit \u00b7 resets 1:10pm (Australia/Sydney)"))
+        self.assertIsNone(limits.from_error("claude", "API Error: overloaded"))
+
+    def test_antigravity_commands(self):
+        out = self.end(self.go("COMMAND", command="/goal"))
+        self.assertEqual((out["status"], out.get("warnings")), ("ready", None))
+        self.assertIn("+/goal Read the file .volley/task.md", Path(out["patch"]).read_text(encoding="utf-8"))
+        self.assertIn("/boost", self.end(self.go("COMMAND", command="boost"))["warnings"][0])  # not on offer
+        for to, command in (("claude", "goal"), ("antigravity", "schedule"), ("antigravity", "trader-broker")):
+            with self.assertRaisesRegex(core.VolleyError, "command must be"):
+                self.go("x", to, command=command)
 
     def test_health(self):
         for quiet, steps, minutes, expected in ((5, 3, 9, "working"), (5, 0, 2, "starting"), (200, 3, 9, "quiet"), (700, 3, 20, "stuck")):

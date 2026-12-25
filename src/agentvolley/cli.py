@@ -256,6 +256,8 @@ def main(argv=None):
     p.add_argument("--check", action="append", default=[], metavar="CMD", help="command that must pass")
     p.add_argument("--model")
     p.add_argument("--timeout", type=int, default=30, metavar="MIN")
+    p.add_argument("--command", choices=agents.COMMANDS, help="use one of Antigravity's own commands, e.g. goal")
+    p.add_argument("--ignore-limit", action="store_true", help="try although a usage limit was reported")
     p = sub.add_parser("review", help="ask an agent to review your current changes")
     p.add_argument("to", choices=agents.AGENTS)
     p.add_argument("focus", nargs="?", default="")
@@ -276,6 +278,7 @@ def main(argv=None):
     p = sub.add_parser("accept", help="combine the verified work with your project folder")
     p.add_argument("job")
     p.add_argument("--force", action="store_true", help="accept despite failed checks or scope")
+    p.add_argument("--partial", action="store_true", help="take unfinished work")
     sub.add_parser("list", help="recent jobs")
     p = sub.add_parser("mcp", help="run the MCP server")
     p.add_argument("--as", dest="me", choices=agents.AGENTS)
@@ -319,7 +322,7 @@ def main(argv=None):
             return doctor(a.live)
         if a.cmd == "start":
             out = core.start(str(Path(a.repo).resolve()), a.goal, a.to, allowed_paths=a.allow, acceptance=a.accept_when,
-                             checks=a.check, model=a.model, timeout_minutes=a.timeout)
+                             checks=a.check, model=a.model, timeout_minutes=a.timeout, command=a.command, ignore_limit=a.ignore_limit)
             out["next"] = "volley wait %s" % out["job_id"]
         elif a.cmd == "review":
             out = core.review(str(Path(a.repo).resolve()), a.to, a.focus, since=a.since, model=a.model,
@@ -331,7 +334,7 @@ def main(argv=None):
         elif a.cmd == "reply":
             out = core.reply(a.job, None, a.message) if a.decide else core.reply(a.job, a.message)
         elif a.cmd == "accept":
-            out = core.accept(a.job, a.force)
+            out = core.accept(a.job, a.force, a.partial)
         elif a.cmd == "list":
             out = core.list_jobs()
         else:

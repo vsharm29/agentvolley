@@ -9,6 +9,9 @@ AGENTS = ("antigravity", "claude")
 # One fixed line with no shell metacharacters. The real task is in a file, so
 # length limits and quoting rules (Windows .cmd shims especially) never matter.
 PROMPT = "Read the file .volley/task.md in the current directory and carry out the task it describes."
+# Antigravity's own commands that make sense for a job nobody is watching.
+# Left out on purpose: /plan and /grill-me need a person, /schedule outlives the job.
+COMMANDS = ("goal", "boost", "teamwork")
 _BINARY = {"antigravity": "agy", "claude": "claude"}
 _OVERRIDE = {"antigravity": "VOLLEY_AGY_CMD", "claude": "VOLLEY_CLAUDE_CMD"}
 
@@ -26,11 +29,15 @@ def base_command(agent):
     return [found] if found else None
 
 
+def prompt(command=None):
+    return "/%s %s" % (command, PROMPT) if command else PROMPT
+
+
 def uses_acp(agent):
     return agent == "antigravity" and os.environ.get("VOLLEY_AGY_PRINT") != "1"
 
 
-def build_command(agent, timeout_minutes, session=None, model=None):
+def build_command(agent, timeout_minutes, session=None, model=None, command=None):
     base = base_command(agent)
     if not base:
         raise RuntimeError("'%s' was not found on PATH. Install it and sign in once." % _BINARY[agent])
@@ -51,7 +58,7 @@ def build_command(agent, timeout_minutes, session=None, model=None):
             cmd += ["--resume", session]
     if model:
         cmd += ["--model", model]
-    return cmd + ["-p", PROMPT]
+    return cmd + ["-p", prompt(command)]
 
 
 def _dig(obj, *names):
@@ -96,6 +103,8 @@ class Reader:
         self.ok = None
         self.error = None
         self.blocked = []
+        self.limit = None  # set when the agent's plan is used up
+        self.commands = None  # slash commands the agent says it has
 
     def feed(self, line):
         try:
@@ -108,6 +117,12 @@ class Reader:
         session = _dig(event, "session_id" if self.agent == "claude" else "conversation_id")
         if isinstance(session, str):
             self.session = session
+        if kind == "rate_limit_event":
+            info = event.get("rate_limit_info") or {}
+            if info.get("status") == "rejected":
+                self.limit = {"text": "usage limit reached", "resets_at": info.get("resetsAt")}
+            elif info.get("status") in ("allowed", "allowed_warning"):
+                self.limit = None
         if kind == "result":
             self._result(event)
         elif self.agent == "claude":

@@ -9,7 +9,7 @@ import time
 import traceback
 from pathlib import Path
 
-from . import acp, agents, core
+from . import acp, agents, core, limits
 
 
 def kill_tree(proc):
@@ -82,7 +82,8 @@ class Round:
 
     def run_agent(self, deadline):
         job, number = self.job, self.state["round"]
-        cmd = agents.build_command(job["to"], job["timeout_minutes"], self.state.get("session"), job["model"])
+        cmd = agents.build_command(job["to"], job["timeout_minutes"], self.state.get("session"), job["model"],
+                                   job.get("command"))
         env = dict(os.environ, VOLLEY_WORKER="1")
         env.pop("CLAUDECODE", None)  # lets the claude CLI start from inside a Claude Code session
         reader = agents.Reader(job["to"])
@@ -104,7 +105,7 @@ class Round:
                         try:
                             client = acp.Client(proc, reader, record)
                             session = client.open(job["tree"], self.state.get("session"), job["model"])
-                            client.prompt(session, agents.PROMPT)
+                            client.prompt(session, agents.prompt(job.get("command")))
                         except (acp.AcpError, OSError, ValueError) as exc:
                             reader.ok, reader.error = False, str(exc)
                         hang_up(proc)
@@ -170,6 +171,18 @@ class Round:
         if self.stop:
             return self.finish(self.stop, files=files, summary=summary,
                                problems=["Stopped after %d minutes." % self.job["timeout_minutes"]])
+        limit = limits.from_reply(reader.final) if self.job["to"] == "antigravity" else None
+        if code or not reader.ok:
+            limit = limit or reader.limit or limits.from_error(self.job["to"], reader.error) \
+                or limits.from_error(self.job["to"], stderr[-3000:])
+        if limit:
+            resets = limits.remember(self.job["to"], limit)
+            return self.finish("limit_reached", files=files, summary=read_note(self.job["tree"], "result.md", 3000),
+                               resets=limits.clock(resets) if resets else "unknown", problems=[limit["text"]])
+        limits.forget(self.job["to"])
+        command = self.job.get("command")
+        if command and reader.commands and command not in reader.commands:
+            warnings.append("This Antigravity does not offer /%s, so it was probably ignored." % command)
         if code or not reader.ok:
             return self.finish("failed", files=files, summary=summary, problems=[
                 p for p in ["Exit code %s" % code, reader.error, stderr[-800:]] if p])

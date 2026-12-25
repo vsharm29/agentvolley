@@ -60,6 +60,7 @@ There is no server to keep running. The app starts a small helper, and each job 
 | The worker needs a decision | The job becomes `needs_input`, and your reply continues the same conversation |
 | The agents disagree | The worker can dispute a fix with evidence. After three rounds the job becomes `needs_human`, and you hear both sides and decide |
 | The other agent is slow | Its health is reported as `working`, `quiet` or `stuck`, judged by its actual output |
+| The other agent's plan runs out | The job becomes `limit_reached`, with the reset time. The lead agent finishes the work and tells you |
 | A job hangs | Stops it at the time limit |
 
 Accepted work goes into your project folder, **never into a commit**. Nothing there changes before that.
@@ -83,6 +84,10 @@ The agent you talk to works in your project folder. The other one gets its own c
 You do not have to mention AgentVolley. Every session knows about it after `volley setup`, which also asks once whether the agents may delegate on their own.
 
 For project rules, just talk: *"Never give the order code to Antigravity."* The agent asks whether to remember it, then saves it in the project's `AGENTS.md` for both agents and your whole team. See [an example](examples/AGENTS.md).
+
+## Antigravity's own commands
+
+Say *"use goal"*, *"use boost"* or *"use teamwork"*, and the task runs with that Antigravity command. Boost and teamwork use much more of your plan, so agents are told to pick them only when you ask. Its skills need no command: Antigravity chooses them itself.
 
 ## Who can send, who can receive
 

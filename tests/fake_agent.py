@@ -35,6 +35,8 @@ if chat:  # follow the Agent Client Protocol up to the prompt
             note({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "OLD HISTORY"}})
         elif ask["method"] == "session/prompt":
             prompt_id = ask["id"]
+            asked = ask["params"]["prompt"][0]["text"]
+            note({"sessionUpdate": "available_commands_update", "availableCommands": [{"name": "goal"}]})
             if "only OK" in ask["params"]["prompt"][0]["text"]:
                 note({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "OK"}})
                 send({"id": prompt_id, "result": {"stopReason": "end_turn"}})
@@ -94,6 +96,18 @@ if "SLEEP" in task:
     Path("child.pid").write_text(str(child.pid))
     tool("Write", "slow.txt")
     time.sleep(120)
+if "LIMIT" in task and not resumed:
+    Path("app").mkdir(exist_ok=True)
+    Path("app/page.txt").write_text("half")
+    text = "\u26a0 Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 3h32m38s."
+    if kind == "claude":
+        emit({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": int(time.time()) + 7200}})
+        emit({"type": "result", "subtype": "success", "is_error": True, "session_id": "s-1",
+              "result": "You've hit your limit \u00b7 resets 3pm (Asia/Calcutta)"})
+        sys.exit(1)
+    note({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Working on it.\n\n" + text}})
+    send({"id": prompt_id, "result": {"stopReason": "end_turn"}})  # yes, agy really calls this a normal end
+    sys.exit(0)
 if "CRASH" in task:
     done(ok=False)
     print("quota exceeded", file=sys.stderr)
@@ -128,6 +142,8 @@ if "SHARED" in task:
     Path("both.txt").write_text(shared.replace("line 19\n", "worker was here\n"))
     Path("old.txt").unlink()
 Path("app").mkdir(exist_ok=True)
+if "COMMAND" in task:
+    Path("app/command.txt").write_text(asked)
 tool("Write", "app/page.txt")
 if "DISPUTE" in task and resumed:
     Path(".volley/dispute.md").write_text("The spec says otherwise")

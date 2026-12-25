@@ -60,8 +60,11 @@ class Client:
     def _incoming(self, message):
         params = message.get("params") or {}
         if message["method"] == "session/update":
+            update = params.get("update") or {}
+            if update.get("sessionUpdate") == "available_commands_update":
+                self.reader.commands = [c.get("name") for c in update.get("availableCommands") or [] if isinstance(c, dict)]
             if self.live:
-                self._update(params.get("update") or {})
+                self._update(update)
         elif message["method"] == "session/request_permission":
             self._send({"id": message["id"], "result": {"outcome": self._decide(params)}})
         elif "id" in message:

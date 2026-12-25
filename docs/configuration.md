@@ -29,7 +29,7 @@ Job folders are kept after a job ends. Delete old ones whenever you like.
 
 ## Job statuses
 
-`queued` → `running` → `checking` → one of `ready`, `reviewed`, `checks_failed`, `out_of_scope`, `no_changes`, `needs_input`, `failed`, `timed_out`, `canceled`. A `ready` job becomes `accepted`. `needs_human` means the agents could not agree in three rounds and the job waits for your decision. `lost` means the background process disappeared, for example after a restart.
+`queued` → `running` → `checking` → one of `ready`, `reviewed`, `limit_reached`, `checks_failed`, `out_of_scope`, `no_changes`, `needs_input`, `failed`, `timed_out`, `canceled`. A `ready` job becomes `accepted`. `needs_human` means the agents could not agree in three rounds and the job waits for your decision. `lost` means the background process disappeared, for example after a restart.
 
 ## Manual MCP setup
 
@@ -57,6 +57,9 @@ Job folders are kept after a job ends. Delete old ones whenever you like.
 If Claude Desktop does not pick up the change, open the file from its developer settings to confirm the location.
 
 ## Good to know
+
+- AgentVolley never buys anything. But if you turned on extra paid usage in Claude or Antigravity, those apps may use it by themselves. Check that setting (`useG1Credits` in Antigravity) if you do not want that.
+- A usage limit is remembered until its reset, so no job is started in vain. `--ignore-limit` tries anyway.
 
 - Workers start from your project as it is when the job starts, including uncommitted and new files. Files ignored by Git are left out.
 - Claude Desktop cannot be woken by a finished job. It keeps checking until its reply ends. After that, write to it again. Claude Code can be notified.
