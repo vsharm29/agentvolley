@@ -4,6 +4,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-25
+
+The first version on PyPI. The program is the same as 0.1.0.
+
+### Changed
+
+- The README has separate prerequisites and install steps for each system, and a link to the live demo.
+- Pull requests are tested on Linux, and releases on Linux and Windows.
+
 ## [0.1.0] - 2026-12-25
 
 First release.
@@ -40,5 +49,6 @@ First release.
 - Antigravity is told not to run commands that are not approved. Trying one ended the run without any work done.
 - `volley doctor --live` shows the real error message.
 
-[Unreleased]: https://github.com/vsharm29/agentvolley/compare/v0.1.0...main
+[Unreleased]: https://github.com/vsharm29/agentvolley/compare/v0.1.1...main
+[0.1.1]: https://github.com/vsharm29/agentvolley/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/vsharm29/agentvolley/releases/tag/v0.1.0
