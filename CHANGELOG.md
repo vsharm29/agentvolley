@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-26
+
+A desktop widget for Windows.
+
 ### Added
 
 - A small desktop widget for Windows. A dog (Claude) and a balloon (Antigravity) stand on the taskbar and show when a job is running, back, accepted, waiting for your decision or out of plan. It comes with `pip install`, and `volley setup` asks once whether to show it. It says hello when it starts. `volley widget` turns it on, `volley widget --off` turns it off.
@@ -79,7 +83,8 @@ First release.
 - Antigravity is told not to run commands that are not approved. Trying one ended the run without any work done.
 - `volley doctor --live` shows the real error message.
 
-[Unreleased]: https://github.com/vsharm29/agentvolley/compare/v0.1.2...main
+[Unreleased]: https://github.com/vsharm29/agentvolley/compare/v0.2.0...main
+[0.2.0]: https://github.com/vsharm29/agentvolley/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/vsharm29/agentvolley/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/vsharm29/agentvolley/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/vsharm29/agentvolley/releases/tag/v0.1.0
