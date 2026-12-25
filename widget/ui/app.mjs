@@ -54,7 +54,7 @@ async function redraw() {
   if (picture === shown) return;
   shown = picture;
   clearInterval(film);
-  const drawing = size === "hidden" ? "" : await load(`scenes/${size}-${now.mood === "done" ? "ready" : now.mood}.svg`);
+  const drawing = size === "hidden" ? "" : await load(`scenes/${size}-${now.mood === "done" || now.mood === "hello" ? "ready" : now.mood}.svg`);
   if (picture !== shown) return;
   // Empty the window before it changes size, so that nothing jumps.
   $("widget").hidden = true;
@@ -93,7 +93,7 @@ async function look() {
       big = false;
       if (!told.has(now.key)) {
         if (now.mood === "needs") grow(true); // stays until the person has seen it
-        if (now.mood === "done") grow(true); // goes away by itself
+        if (now.mood === "done" || now.mood === "hello") grow(true); // goes away by itself
         if (now.mood === "ready") grow(false);
       }
       told.add(now.key);

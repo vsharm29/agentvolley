@@ -415,8 +415,8 @@ test("a job accepted after the start is done for ten seconds", () => {
   assert.equal(at([accepted(3, { accepted: null })]).mood, "hidden");
 
   // Accepted before, or exactly at, the start of the widget.
-  assert.equal(at([accepted(3)], BASE_NOW).mood, "hidden");
-  assert.equal(at([accepted(3)], BASE_NOW - 3).mood, "hidden");
+  assert.equal(at([accepted(3)], BASE_NOW).mood, "hello");
+  assert.equal(at([accepted(3)], BASE_NOW - 3).mood, "hello");
   assert.equal(scene({ now: BASE_NOW, jobs: [accepted(3)] }).mood, "hidden");
 
   assert.equal(at([accepted(8), accepted(2, { id: "b" })]).key, "done:b:1");
@@ -448,4 +448,35 @@ test("minutes count from the start of the round", () => {
 
 test("an impossible reset time is not shown", () => {
   assert.equal(scene({ now: BASE_NOW, limits: { claude: { until: 1e20, known: true } } }).line, "The dog is worn out for now.");
+});
+
+test("hello is shown for ten seconds after the start when nothing else applies", () => {
+  const hello = { mood: "hello", title: "Hi there!", line: "We'll show up here when there's work.", key: "hello" };
+  const hidden = { mood: "hidden", title: "", line: "", key: "hidden" };
+  const empty = (now = BASE_NOW) => ({ now, jobs: [], limits: {} });
+
+  // Shown at the start and just before 10 seconds.
+  assert.deepEqual(scene(empty(), BASE_NOW), hello);
+  assert.deepEqual(scene(empty(BASE_NOW + 9.9), BASE_NOW), hello);
+
+  // Gone at and after 10 seconds, and not shown before `since`.
+  assert.deepEqual(scene(empty(BASE_NOW + 10), BASE_NOW), hidden);
+  assert.deepEqual(scene(empty(BASE_NOW + 11), BASE_NOW), hidden);
+  assert.deepEqual(scene(empty(BASE_NOW - 0.1), BASE_NOW), hidden);
+
+  // Hidden with default or non-finite `since`, and for invalid snapshots.
+  assert.deepEqual(scene(empty()), hidden);
+  assert.deepEqual(scene(empty(), Infinity), hidden);
+  assert.deepEqual(scene(empty(), -Infinity), hidden);
+  assert.deepEqual(scene(empty(), NaN), hidden);
+  assert.deepEqual(scene(empty(), null), hidden);
+  assert.deepEqual(scene(null, BASE_NOW), hidden);
+  assert.deepEqual(scene({ now: NaN, jobs: [], limits: {} }, BASE_NOW), hidden);
+
+  // Every other mood wins over hello.
+  assert.equal(scene({ now: BASE_NOW, jobs: [makeJob({ status: "needs_human" })] }, BASE_NOW).mood, "needs");
+  assert.equal(scene({ now: BASE_NOW, jobs: [makeJob({ status: "accepted", accepted: BASE_NOW + 1 })] }, BASE_NOW).mood, "done");
+  assert.equal(scene({ now: BASE_NOW, jobs: [makeJob({ status: "ready" })] }, BASE_NOW).mood, "ready");
+  assert.equal(scene({ now: BASE_NOW, jobs: [makeJob({ status: "running", heartbeat: BASE_NOW })] }, BASE_NOW).mood, "working");
+  assert.equal(scene({ now: BASE_NOW, jobs: [], limits: { antigravity: { until: BASE_NOW + 60, known: true } } }, BASE_NOW).mood, "limit");
 });

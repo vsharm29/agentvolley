@@ -1,4 +1,10 @@
 const HIDDEN = Object.freeze({ mood: "hidden", title: "", line: "", key: "hidden" });
+const HELLO = Object.freeze({
+  mood: "hello",
+  title: "Hi there!",
+  line: "We'll show up here when there's work.",
+  key: "hello",
+});
 
 const ACTIVE_STATUSES = new Set(["queued", "running", "checking"]);
 const RETURNED_STATUSES = new Set([
@@ -15,6 +21,7 @@ const RETURNED_STATUSES = new Set([
 
 const LOST_AFTER_SECONDS = 60;
 const DONE_SECONDS = 10;
+const HELLO_SECONDS = 10;
 const FRESH_RETURN_SECONDS = 120;
 const RECENT_RETURN_SECONDS = 1800;
 const NEEDS_HUMAN_SECONDS = 86400;
@@ -331,6 +338,10 @@ export function scene(snapshot, since = Infinity) {
   const limit = latestLimit(snapshot.limits, now);
   if (limit) {
     return limitScene(limit.agent, limit.entry, now);
+  }
+
+  if (isFiniteNumber(since) && now >= since && now - since < HELLO_SECONDS) {
+    return { ...HELLO };
   }
 
   return { ...HIDDEN };

@@ -761,7 +761,8 @@ class Case(unittest.TestCase):
             pc.login.assert_called_with(copy)
             pc.launch.assert_called_once_with(copy)
             self.assertEqual(cli.main(["widget"]), 0)
-            self.assertEqual(pc.stop.call_count, 1)  # the second time it was already up to date
+            self.assertEqual(pc.stop.call_count, 2)  # started afresh each time, so that it says hello
+            self.assertEqual(pc.launch.call_count, 2)
         with self.windows(b"two") as pc:
             self.assertFalse(widget.current())
             cli.set_widget()  # what `volley setup` does after an upgrade

@@ -109,12 +109,12 @@ def turn_on():
                                else "This copy of AgentVolley came without the widget.")
     if not has_webview():
         raise core.VolleyError("The widget needs Microsoft WebView2. Get it from %s, then run: volley widget" % WEBVIEW_PAGE)
+    _stop()  # one that is open would not say hello again, and the person would see nothing happen
     if not current():
-        _stop()
         folder().mkdir(parents=True, exist_ok=True)
         _insist(lambda: shutil.copyfile(source, copy))
     _start_with_windows(copy)
-    _launch(copy)  # one that already runs only goes back to its corner
+    _launch(copy)
     _remember(True)
 
 
