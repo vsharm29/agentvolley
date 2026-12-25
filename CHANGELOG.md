@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ## [Unreleased]
 
+### Added
+
+- A small desktop widget for Windows. A dog (Claude) and a balloon (Antigravity) stand on the taskbar and show when a job is running, back, accepted, waiting for your decision or out of plan. It comes with `pip install`, and `volley setup` asks once whether to show it. It says hello when it starts. `volley widget` turns it on, `volley widget --off` turns it off.
+
 ## [0.1.2] - 2026-12-25
 
 Fixes from testing with the real apps, in both directions.

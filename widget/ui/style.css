@@ -1,0 +1,24 @@
+@font-face { font-family: "Shantell Sans"; src: url(fonts/ShantellSans.woff) format("woff"); font-weight: 400 700; font-display: block; }
+
+html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+body { font-family: "Shantell Sans", "Segoe Print", "Comic Sans MS", cursive; color: #231f1c; user-select: none; }
+[hidden] { display: none !important; }
+
+/* The window is resized around this button. Its bottom edge is the top of the taskbar. */
+#widget { position: fixed; inset: 0; width: 100%; border: 0; padding: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+#widget:focus-visible { outline: none; }
+#widget:focus-visible #art { outline: 3px dashed #231f1c; }
+
+#art { position: absolute; right: 0; bottom: 0; width: 120px; transform-origin: 60% 88%; animation: settle .3s ease-out; }
+#art svg { display: block; width: 100%; height: auto; }
+.big #art { width: 180px; transform-origin: 70% 95%; animation: grow .4s ease-out; }
+
+/* A solid bubble keeps the words readable on any wallpaper. main.rs knows its place, for clicks. */
+#words { display: none; position: absolute; right: 178px; top: 91px; transform: translateY(-50%); box-sizing: border-box; width: max-content; max-width: 180px; padding: 5px 10px 7px; border: 2px solid #231f1c; border-radius: 14px; background: #fffdf6; overflow-wrap: anywhere; }
+.big #words { display: block; }
+#title { display: block; font-size: 14px; font-weight: 600; line-height: 1.3; }
+#line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; font: 12px/1.35 "Segoe UI", system-ui, sans-serif; }
+
+@keyframes grow { from { transform: scale(.4); } 70% { transform: scale(1.04); } }
+@keyframes settle { from { transform: scale(.8); } }
+@media (prefers-reduced-motion: reduce) { #art, .big #art { animation: none; } }

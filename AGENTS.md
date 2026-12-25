@@ -10,6 +10,8 @@ AgentVolley lets Claude and Antigravity hand coding tasks and reviews to each ot
 - Run all tests: `python -m unittest discover -s tests`
 - Run one test: `python -m unittest tests.test_volley.Case.NAME`
 - Lint: `ruff check .`
+- Test the widget: `node --test tests/moods.test.mjs` in `widget/`, `cargo test --locked` in `widget/src-tauri/`
+- Build the widget: `cargo build --release --features tauri/custom-protocol` in `widget/src-tauri/`
 
 ## Where things are
 
@@ -24,11 +26,14 @@ AgentVolley lets Claude and Antigravity hand coding tasks and reviews to each ot
 - `src/agentvolley/mcp.py`: minimal stdio MCP server exposing the `volley_*` tools.
 - `src/agentvolley/rules.py`: manages marked delegation-rule blocks in personal and project instruction files.
 - `src/agentvolley/runner.py`: detached process that runs one job round, snapshots changes, and runs checks.
+- `src/agentvolley/widget.py`: installs, starts and stops the desktop widget (`volley widget`).
+- `.github/windows-wheel.sh`: builds the Windows package with the widget inside. Used by pull requests and releases.
+- `widget/`: source of the desktop widget for Windows (Tauri). Only the finished program goes into the Windows package. It only reads `~/.agentvolley`. `ui/moods.mjs` decides what to show.
 - `tests/fake_agent.py`: stand-in for `agy` and `claude` used by the tests.
 
 ## Rules
 
-- No runtime dependencies (`dependencies = []` in `pyproject.toml`).
+- No runtime dependencies in the Python package (`dependencies = []` in `pyproject.toml`).
 - Python 3.10 or newer.
 - Must work on Windows, macOS and Linux (handle paths, case/trailing dots, open files and line endings).
 - Tests use `tests/fake_agent.py` and never real accounts.

@@ -9,7 +9,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import __version__, acp, agents, core, log, mcp, rules, runner
+from . import __version__, acp, agents, core, log, mcp, rules, runner, widget
 
 APPS = ("claude-code", "claude-desktop", "antigravity")
 NAMES = {"claude-code": "Claude Code", "claude-desktop": "Claude Desktop", "antigravity": "Antigravity", "claude": "Claude"}
@@ -190,12 +190,38 @@ def set_auto(apps, auto):
     row(True if auto else None, "Sharing work", "On, without being asked" if auto else "Only when you ask")
 
 
+WIDGET_QUESTION = """
+Show a small widget above the taskbar while they work? It tells you when work is back or needs you.
+It starts with Windows. Turn it off with `volley widget --off`.
+[Y/n] """
+
+
+def set_widget(on=None):
+    """on: True, False, or None to ask, once. A widget problem never stops the rest of setup."""
+    if on is None:
+        if not widget.packaged():
+            return
+        on = widget.wanted()  # they answered before, so just bring the widget up to date
+        if on is None:
+            if not sys.stdin.isatty():
+                return
+            on = input(WIDGET_QUESTION).strip().lower() in ("", "y", "yes")
+    try:
+        (widget.turn_on if on else widget.turn_off)()
+    except (core.VolleyError, OSError) as exc:
+        row(False, "Widget", str(exc))
+        return False
+    row(True if on else None, "Widget", "On" if on else "Off. To see it, run: volley widget")
+    return True
+
+
 def remove_all():
     title("Removing AgentVolley from your apps")
     for app in APPS:
         if installed(app):
             setup(app, remove=True)
     set_auto(APPS, False)
+    widget.forget()
     print("\nDone. Quit and reopen the apps. To remove the program too: pip uninstall agentvolley")
     return 0
 
@@ -207,6 +233,7 @@ def setup_all(auto=None):
     title("Connecting your apps")
     failed = sum([bool(setup(app)) for app in found])
     set_auto(found, auto)
+    set_widget()
     ready = check_agents()
     if failed or not ready:
         print("\nAlmost there. Fix the points marked with \u2717, then run `volley setup` again.")
@@ -373,6 +400,9 @@ def doctor(live):
     print(paint("AgentVolley %s" % __version__, "1"))
     healthy = check_agents(paths=True)
     connected = show_connections()
+    if widget.packaged() and widget.wanted():
+        fresh = widget.current()
+        row(True if fresh else None, "Widget", "On" if fresh else "From an older version. Run `volley setup`")
     if live:
         title("Live test")
         for agent in agents.AGENTS:
@@ -482,6 +512,8 @@ def main(argv=None):
     p.add_argument("--project", action="store_true", help="only add rules to the project you are in")
     p.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     p.add_argument("--verbose", action="store_true", help="show files and paths")
+    p = sub.add_parser("widget", help="show the small desktop widget (Windows)")
+    p.add_argument("--off", action="store_true", help="stop it, and do not start it with Windows")
     p = sub.add_parser("doctor", help="check the installation")
     p.add_argument("--live", action="store_true", help="send one tiny test message to each agent")
     p.add_argument("--verbose", action="store_true", help="show files and paths")
@@ -512,6 +544,8 @@ def main(argv=None):
             if a.auto:
                 set_auto([a.app], True)
             return code
+        if a.cmd == "widget":
+            return 0 if set_widget(not a.off) else 1
         if a.cmd == "doctor":
             return doctor(a.live)
         if a.cmd == "logs":

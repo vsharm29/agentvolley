@@ -42,7 +42,7 @@ pipx install agentvolley
 volley setup
 ```
 
-This connects Claude and Antigravity, and helps you sign in to both.
+This connects Claude and Antigravity, and helps you sign in to both. On Windows, it also offers the desktop widget.
 
 ### 3. Restart Claude and Antigravity
 
@@ -90,6 +90,12 @@ It works in both directions, in **Claude Code**, **Claude Desktop** and **Antigr
 - **Keeps you in control.** Nothing is committed for you. If the agents still disagree after three rounds, they ask you.
 - **Handles usage limits.** If one plan runs out, the other agent finishes the task and tells you.
 
+## Desktop widget
+
+<img src="docs/images/widget.png" alt="A dog holding a tennis ball and a pink balloon. The dog says: Got it, got it! Work is back." width="372">
+
+On Windows, a dog (Claude) and a balloon (Antigravity) stand on your taskbar. They show when a task is running, when work is back, and when you need to decide something. `volley widget` turns them on, and `volley widget --off` turns them off.
+
 ## FAQ
 
 <details>
@@ -120,6 +126,12 @@ Still stuck? See [troubleshooting](docs/troubleshooting.md) or [open an issue](h
 <summary><b>Can I see what was handed over?</b></summary>
 
 Yes. `volley logs` shows the history, and `volley logs --errors` only the problems. It stays on your computer, and never holds your prompts or your code.
+</details>
+
+<details>
+<summary><b>How do I update it?</b></summary>
+
+Quit Claude and Antigravity. Run `pip install --upgrade agentvolley` on Windows or `pipx upgrade agentvolley` on macOS and Linux, then `volley setup`.
 </details>
 
 <details>
