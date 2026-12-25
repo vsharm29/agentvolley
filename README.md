@@ -18,28 +18,51 @@
   <img src="docs/images/demo.gif" alt="A request is typed in Claude. Claude and Antigravity split it, Claude sends back six faults, and the finished solar system runs." width="100%">
 </p>
 
-## Install
+## Prerequisites
+
+- [Python](https://www.python.org/downloads/) 3.10 or newer
+- [Git](https://git-scm.com/downloads)
+- A Claude account and a Google Antigravity account
+
+## Installation
+
+### 1. Install AgentVolley
+
+**Windows**
 
 ```
 pip install agentvolley
+```
+
+**macOS and Linux** (with [pipx](https://pipx.pypa.io/stable/installation/))
+
+```
+pipx install agentvolley
+```
+
+### 2. Connect your apps
+
+```
 volley setup
 ```
 
-Setup connects your apps and helps you sign in. Then **quit Claude and Antigravity completely, and open them again.**
+This connects Claude and Antigravity, and helps you sign in to both.
 
-You need [Python 3.10+](https://www.python.org/downloads/), [Git](https://git-scm.com/downloads), and an account for both Claude and Antigravity. On Mac and Linux, use `pipx install agentvolley`.
+### 3. Restart Claude and Antigravity
 
-## Try it
+Quit both apps completely, then open them again. Closing the window is not enough.
 
-In a project folder with Git, paste this into Claude:
+## Example
+
+Open a project that uses Git, and send this prompt to Claude:
 
 ```
 Build an interactive 3D solar system that shows where the planets really are on any date. Add tests.
 ```
 
-**This is what came back:**
+**Result** ([open the live demo](https://vsharm29.github.io/agentvolley/examples/solar-system/)):
 
-<a href="examples/solar-system"><img src="docs/images/solar-system.jpg" alt="A 3D solar system with all eight planets, their orbits, a timeline, and a card with facts about Saturn" width="100%"></a>
+<a href="https://vsharm29.github.io/agentvolley/examples/solar-system/"><img src="docs/images/solar-system.jpg" alt="A 3D solar system with all eight planets, their orbits, a timeline, and a card with facts about Saturn" width="100%"></a>
 
 | Claude | Antigravity |
 |---|---|
@@ -47,36 +70,36 @@ Build an interactive 3D solar system that shows where the planets really are on 
 | Wrote 10 tests, checked against real sky events | Fixed the six faults Claude found |
 | Tested the page and sent it back once | |
 
-No libraries, no build step. See [the code and the exact prompts](examples/solar-system).
+See the [source code and full prompts](examples/solar-system).
 
-## What to say
+## Usage
 
-There are no commands to learn. Talk to Claude or Antigravity as you always do.
+Ask Claude or Antigravity in plain language. There are no commands to learn.
 
-| You want | Say |
+| Task | Example prompt |
 |---|---|
-| A big task shared | *Build a booking page with tests.* |
-| To choose who does what | *Have Antigravity build the settings page.* |
-| A second opinion | *Ask Claude to review what you just did.* |
-| An update | *How far is Antigravity?* |
-| A rule for this project | *Never give the payment code to Antigravity.* |
+| Share a large task | *Build a booking page with tests.* |
+| Choose who does the work | *Have Antigravity build the settings page.* |
+| Get a second opinion | *Ask Claude to review what you just did.* |
+| Check progress | *What is the status of the Antigravity task?* |
+| Set a project rule | *Never give the payment code to Antigravity.* |
 
 It works in both directions, in **Claude Code**, **Claude Desktop** and **Antigravity**.
 
-## Why use both
+## Features
 
-- **Get more from both plans.** Antigravity takes the pages and the long jobs. Claude keeps its usage for the hard parts.
-- **Two at once.** The second agent works in its own copy, so nobody overwrites anybody.
-- **"Done" means tested.** The work is checked before it reaches your folder, and goes back if it is wrong.
-- **You decide.** Nothing is ever committed for you. If they still disagree after three rounds, they ask you.
-- **One plan runs out?** The other one finishes, and tells you.
+- **Uses both plans.** Antigravity handles pages and long tasks, and Claude keeps its usage for the difficult parts.
+- **Works in parallel.** The second agent has its own copy of the project, so the two never overwrite each other.
+- **Checks the work.** Results are tested before they reach your project, and sent back if something is wrong.
+- **Keeps you in control.** Nothing is committed for you. If the agents still disagree after three rounds, they ask you.
+- **Handles usage limits.** If one plan runs out, the other agent finishes the task and tells you.
 
-## Questions
+## FAQ
 
 <details>
-<summary><b>Does it cost anything?</b></summary>
+<summary><b>Is it free?</b></summary>
 
-AgentVolley is free. It uses the Claude and Antigravity plans you already have, and never buys anything.
+Yes. AgentVolley uses the Claude and Antigravity plans you already have, and never buys anything.
 </details>
 
 <details>
@@ -86,7 +109,7 @@ It uses the official tools with your own sign-in, and never sees your passwords.
 </details>
 
 <details>
-<summary><b>It is not working. What now?</b></summary>
+<summary><b>What if it does not work?</b></summary>
 
 Run `volley doctor`. It shows what is connected and whether you are signed in. The usual causes:
 
@@ -100,7 +123,7 @@ Still stuck? See [troubleshooting](docs/troubleshooting.md) or [open an issue](h
 <details>
 <summary><b>How do I remove it?</b></summary>
 
-`volley setup --remove`, then `pip uninstall agentvolley`.
+Run `volley setup --remove`, then `pip uninstall agentvolley` on Windows or `pipx uninstall agentvolley` on macOS and Linux.
 </details>
 
 <details>
@@ -109,8 +132,8 @@ Still stuck? See [troubleshooting](docs/troubleshooting.md) or [open an issue](h
 Read [how it works](docs/how-it-works.md) and [all settings](docs/configuration.md).
 </details>
 
-## Help out
+## Contributing
 
-This is an early version, so bug reports are very welcome. Start with [contributing](CONTRIBUTING.md). If AgentVolley saves you some copying and pasting, a star helps others find it.
+This is an early version, so bug reports are very welcome. See the [contributing guide](CONTRIBUTING.md). If AgentVolley saves you some copying and pasting, a star helps others find it.
 
 <sub>[MIT license](LICENSE). An independent project, not affiliated with or endorsed by Anthropic or Google. Claude and Antigravity are trademarks of their owners.</sub>

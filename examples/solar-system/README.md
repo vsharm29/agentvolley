@@ -2,10 +2,7 @@
 
 ![A 3D solar system with all eight planets, their orbits, a timeline, and a card with facts about Saturn](../../docs/images/solar-system.jpg)
 
-Drag to turn it, scroll to zoom, click a planet. Space plays and pauses, the arrow keys move by a day.
-
-**Run it:** open `index.html` in a browser. There is nothing to install.
-**Test it:** `node --test`
+**[Open the live demo](https://vsharm29.github.io/agentvolley/examples/solar-system/)**
 
 ## Who did what
 
@@ -15,17 +12,15 @@ Drag to turn it, scroll to zoom, click a planet. Space plays and pauses, the arr
 | `planets.test.js`: checked against real sky events, such as the Mars approach of 2003 | Claude |
 | `index.html`: the whole page | Antigravity |
 
-Antigravity needed about 4 minutes for the first version and 4 more for the fixes, on 25 December 2026.
+## Prompts
 
-## The exact prompts
-
-The request:
+**Your prompt to Claude:**
 
 ```
 Build an interactive 3D solar system that shows where the planets really are on any date. Add tests.
 ```
 
-You only write that. The rest is what Claude wrote to Antigravity. AI answers differ every time, so yours will not look exactly the same.
+Claude writes everything else to Antigravity. Results differ each time, so yours will not look exactly the same.
 
 <details>
 <summary><b>1. The task</b></summary>
