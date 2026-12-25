@@ -14,6 +14,12 @@ Antigravity asked to do something that is not approved, and AgentVolley refused.
 
 If a task really needs commands, approve specific ones under `permissions.allow` in `~/.gemini/antigravity-cli/settings.json`, then set `VOLLEY_AGY_COMMANDS=1`. Avoid approving everything.
 
+## The app does not know AgentVolley
+
+Run `volley doctor` and look at *Connections*. If it says `NOT CONNECTED`, quit the app completely, run `volley setup`, and then open it again. Claude Desktop can overwrite its settings file while it is running.
+
+If an agent starts to control the mouse or another app instead of using the `volley_` tools, stop it: the tools are not connected in that chat.
+
 ## AgentVolley disappeared from the apps
 
 It was probably installed in a virtual environment that has been deleted or moved. Install it with `pipx` or `uv tool`, then run `volley setup` again.

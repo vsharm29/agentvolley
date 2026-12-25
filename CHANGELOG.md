@@ -25,6 +25,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ### Fixed
 
+- Setup covers every settings file Claude Desktop may read, and `volley doctor` shows which apps are connected.
 - Reviews quote line numbers of the real file, not of the diff.
 - A Claude worker no longer loads all your connectors.
 - Antigravity starts at once instead of waiting minutes for MCP servers. AgentVolley now uses `agy acp`.

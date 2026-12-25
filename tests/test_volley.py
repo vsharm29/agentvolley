@@ -380,6 +380,21 @@ class Case(unittest.TestCase):
         with mock.patch.dict(os.environ, {"VOLLEY_WORKER": "1"}), self.assertRaises(core.VolleyError):
             rules.project_rule(str(self.repo), "x")
 
+    def test_setup_covers_every_claude_desktop_file(self):
+        base = Path(self.tmp.name)
+        new, old = base / "Claude-Data/claude_abc", base / "Packages/Claude_abc/LocalCache/Roaming/Claude"
+        for folder in (new, old):
+            folder.mkdir(parents=True)
+            (folder / "claude_desktop_config.json").write_text('{"mcpServers": {"pi": {"command": "x", "env": {"KEY": "secret"}}}}')
+        with mock.patch.object(sys, "platform", "win32"), mock.patch("builtins.print"), \
+                mock.patch.dict(os.environ, {"LOCALAPPDATA": str(base), "APPDATA": str(base / "Roaming")}):
+            paths = cli.config_paths("claude-desktop")
+            self.assertEqual([p.parent for p in paths], [new, old])
+            self.assertEqual(cli.connection(paths[0]), "NOT CONNECTED; other servers: pi")
+            self.assertEqual(cli.setup("claude-desktop"), 0)
+            for path in paths:
+                self.assertEqual(cli.connection(path), "connected; other servers: pi")
+
     def test_setup_project(self):
         (self.repo / "CLAUDE.md").write_text("# Ours\n")
         folder = self.repo / "web"

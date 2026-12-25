@@ -13,6 +13,45 @@ from pathlib import Path
 from . import __version__, acp, agents, core, mcp, rules, runner
 
 
+def config_paths(app):
+    """Every settings file this app may read. Claude Desktop has moved its file more than once."""
+    paths = [config_path(app)]
+    if app == "claude-desktop" and sys.platform == "win32":
+        folders = [f for pattern in ("Claude-Data/claude_*", "Packages/Claude_*/LocalCache/Roaming/Claude")
+                   for f in sorted(Path(os.environ["LOCALAPPDATA"]).glob(pattern))]
+        folders.append(Path(os.environ["APPDATA"]) / "Claude")
+        paths += [f / "claude_desktop_config.json" for f in folders if (f / "claude_desktop_config.json").is_file()]
+    return list(dict.fromkeys(paths))
+
+
+def connection(path):
+    """What one settings file says about us, without showing anything private from it."""
+    if not path.exists():
+        return "no settings file"
+    try:
+        servers = json.loads(path.read_text(encoding="utf-8-sig") or "{}").get("mcpServers") or {}
+        ours, others = servers.get("agentvolley"), sorted(n for n in servers if n != "agentvolley")
+    except (ValueError, AttributeError):
+        return "cannot be read (not plain JSON)"
+    names = "; other servers: %s" % (", ".join(others) or "none")
+    if not ours:
+        return "NOT CONNECTED" + names
+    return ("connected" if Path(ours.get("command", "")).exists() else "BROKEN, its Python is gone: %s" % ours.get("command")) + names
+
+
+def show_connections():
+    print("\nConnections")
+    exe = agents.base_command("claude")
+    if exe:
+        proc = subprocess.run(exe + ["mcp", "get", "agentvolley"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT)
+        print("  claude-code     %s" % ("connected" if proc.returncode == 0 else "NOT CONNECTED"))
+    for app in ("claude-desktop", "antigravity"):
+        for path in config_paths(app):
+            changed = time.strftime(" (changed %d %b %H:%M)", time.localtime(path.stat().st_mtime)) if path.exists() else ""
+            print("  %-15s %s\n  %15s %s%s" % (app, connection(path), "", path, changed))
+
+
 def config_path(app):
     if app == "antigravity":
         return Path.home() / ".gemini" / "config" / "mcp_config.json"
@@ -153,7 +192,10 @@ def setup(app, remove=False):
             return 0
         return subprocess.call([exe, "mcp", "add", "--scope", "user", "agentvolley", "--",
                                 entry["command"]] + entry["args"])
-    path = config_path(app)
+    return max([setup_file(app, path, entry, remove) for path in config_paths(app)])
+
+
+def setup_file(app, path, entry, remove):
     data = {}
     if remove and not path.exists():
         return 0
@@ -235,6 +277,7 @@ def doctor(live):
             passed, text = live_test(agent, base)
             print("  live test: %s after %ds: %s" % ("ok" if passed else "FAILED", time.time() - began, text))
             healthy = healthy and passed
+    show_connections()
     if not live:
         print("Run `volley doctor --live` to test sign-in. It sends one tiny prompt to each agent.")
     return 0 if healthy else 1
