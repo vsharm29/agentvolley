@@ -1,0 +1,121 @@
+"""How to launch each agent, and how to read what it prints."""
+import json
+import os
+import re
+import shutil
+
+AGENTS = ("antigravity", "claude")
+# One fixed line with no shell metacharacters. The real task is in a file, so
+# length limits and quoting rules (Windows .cmd shims especially) never matter.
+PROMPT = "Read the file .volley/task.md in the current directory and carry out the task it describes."
+_BINARY = {"antigravity": "agy", "claude": "claude"}
+_OVERRIDE = {"antigravity": "VOLLEY_AGY_CMD", "claude": "VOLLEY_CLAUDE_CMD"}
+
+
+def base_command(agent):
+    """Argv prefix for an agent, or None if it is not installed."""
+    override = os.environ.get(_OVERRIDE[agent])
+    if override:
+        return json.loads(override) if override.lstrip().startswith("[") else [override]
+    found = shutil.which(_BINARY[agent])
+    return [found] if found else None
+
+
+def build_command(agent, timeout_minutes, session=None, model=None):
+    base = base_command(agent)
+    if not base:
+        raise RuntimeError("'%s' was not found on PATH. Install it and sign in once." % _BINARY[agent])
+    if model and not re.fullmatch(r"[A-Za-z0-9._:\[\]-]+", model):
+        raise ValueError("invalid model name")
+    if session and not re.fullmatch(r"[A-Za-z0-9._:-]+", session):
+        raise ValueError("invalid session id")
+    if agent == "antigravity":
+        cmd = base + ["--output-format", "stream-json", "--mode", "accept-edits",
+                      "--print-timeout", "%dm" % timeout_minutes]
+        if session:
+            cmd += ["--conversation", session]
+    else:
+        cmd = base + ["--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits"]
+        if session:
+            cmd += ["--resume", session]
+    if model:
+        cmd += ["--model", model]
+    return cmd + ["-p", PROMPT]
+
+
+def _dig(obj, *names):
+    """First non-empty value stored under any of `names`, at any depth."""
+    stack = [obj]
+    while stack:
+        cur = stack.pop(0)
+        if isinstance(cur, dict):
+            for name in names:
+                if cur.get(name) not in (None, "", [], {}):
+                    return cur[name]
+            stack.extend(cur.values())
+        elif isinstance(cur, list):
+            stack.extend(cur)
+    return None
+
+
+def _claude_tools(event):
+    message = event.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    return [b for b in content if isinstance(b, dict) and b.get("type") == "tool_use"] if isinstance(content, list) else []
+
+
+class Reader:
+    """Folds an event stream into the few facts a caller needs."""
+
+    def __init__(self, agent):
+        self.agent = agent
+        self.session = None
+        self.step = "starting"
+        self.steps = 0
+        self.final = None
+        self.ok = None
+        self.error = None
+        self.blocked = []
+
+    def feed(self, line):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            return
+        if not isinstance(event, dict):
+            return
+        kind = event.get("type") or event.get("event")
+        session = _dig(event, "session_id" if self.agent == "claude" else "conversation_id")
+        if isinstance(session, str):
+            self.session = session
+        if kind == "result":
+            self._result(event)
+        elif self.agent == "claude":
+            for block in _claude_tools(event):
+                self._tool(block.get("name"), block.get("input"))
+        else:
+            tool = _dig(event, "tool_info")
+            if isinstance(tool, dict):
+                state = _dig(event, "state")
+                if state != "DONE":
+                    self._tool(tool.get("name"), tool.get("parameters"))
+                error = tool.get("error")
+                if error and re.search(r"denied|permission|approv", json.dumps(error), re.I):
+                    self.blocked.append(str(tool.get("name")))
+
+    def _tool(self, name, args):
+        target = _dig(args, "file_path", "path", "command", "pattern", "TargetFile", "CommandLine")
+        self.steps += 1
+        self.step = ("%s %s" % (name, target if isinstance(target, str) else "")).strip()[:160]
+
+    def _result(self, event):
+        if self.agent == "claude":
+            self.ok = not event.get("is_error") and event.get("subtype", "success") == "success"
+            self.final = event.get("result")
+            for denial in event.get("permission_denials") or []:
+                self.blocked.append(str(_dig(denial, "tool_name") or "tool"))
+        else:
+            self.ok = _dig(event, "status") == "SUCCESS"
+            self.final = _dig(event, "response")
+        if not self.ok:
+            self.error = str(_dig(event, "error", "errors", "result", "subtype", "status"))[:500]

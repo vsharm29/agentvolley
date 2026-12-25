@@ -1,0 +1,99 @@
+# AgentVolley
+
+**Let Claude Code and Antigravity delegate coding tasks to each other, with tests run before anything lands.**
+
+[![test](https://github.com/vsharm29/agentvolley/actions/workflows/test.yml/badge.svg)](https://github.com/vsharm29/agentvolley/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+> **Alpha.** The logic is tested with stand-in agents. Testing with real `agy` and `claude` sessions is in progress. Expect rough edges.
+
+You tell one agent: *"Ask Antigravity to build the dashboard page, and verify it."* AgentVolley gives the task to the other agent in the background, runs your tests on the result, and hands back a patch to review. It works in the other direction too.
+
+## Use this if
+
+- you pay for both Claude and Antigravity and want to use both plans
+- you are tired of copying prompts and results between two apps
+- you do not want an agent marking its own work
+
+## Quick start
+
+You need Python 3.10+, Git, and the [`claude`](https://code.claude.com/docs) and [`agy`](https://antigravity.google/docs/cli/headless/) command-line tools, each signed in once.
+
+```bash
+pip install git+https://github.com/vsharm29/agentvolley
+volley doctor --live
+volley setup claude-code      # and/or: claude-desktop, antigravity
+```
+
+Restart the app, open a Git project and ask:
+
+> Use AgentVolley to have Antigravity add a dark mode toggle. Only `src/ui` may change. Check it with `npm ci && npm test`.
+
+## How it works
+
+```mermaid
+sequenceDiagram
+    participant A as Agent you talk to
+    participant V as AgentVolley
+    participant B as Other agent
+    A->>V: task, allowed paths, checks
+    V-->>A: job id, at once
+    V->>B: runs in its own git worktree
+    A->>V: status?
+    V-->>A: current step
+    B-->>V: finished, or a question
+    V->>V: check scope, run the checks
+    V-->>A: patch and check results
+    A->>V: accept, or reply with fixes
+```
+
+There is no server to keep running. The app starts a small helper, and each job is its own background process that ends with the job.
+
+## What gets checked
+
+| Problem | What AgentVolley does |
+|---|---|
+| The worker says "done" but the tests fail | Runs the checks itself; the job becomes `checks_failed` |
+| A blocked action was skipped without an error | Adds a warning to the result |
+| Files changed outside the allowed paths | The job becomes `out_of_scope`, and the checks are not run |
+| The worker needs a decision | The job becomes `needs_input`, and your reply continues the same conversation |
+| Endless fix loops | Stops after two fix rounds and tells the agent to ask you |
+| A job hangs | Stops it at the time limit |
+
+Accepted work is **staged, never committed**. Your checkout is not touched before that.
+
+## Who can send, who can receive
+
+| | Sends tasks | Receives tasks |
+|---|---|---|
+| Claude Code | Yes | Yes |
+| Claude Desktop | Yes | Through the `claude` command |
+| Antigravity CLI | Yes | Yes |
+| Antigravity app | Yes | Through the `agy` command |
+
+## Commands
+
+| Command | Purpose |
+|---|---|
+| `volley start <agent> "<goal>" --allow PATH --check CMD` | Give a task to `antigravity` or `claude` |
+| `volley status <job>` / `volley list` | See progress |
+| `volley wait <job>` | Block until the job ends, then print the outcome |
+| `volley result <job>` | Files, check results, warnings and patch path |
+| `volley reply <job> "<message>"` | Answer a question or ask for fixes |
+| `volley accept <job>` / `volley cancel <job>` | Stage the patch, or discard the work |
+
+Agents get the same actions as MCP tools. See [docs/configuration.md](docs/configuration.md) for settings and file locations.
+
+## Safety
+
+Checks are shell commands that run on your computer with your permissions, against code an AI just wrote. Read [SECURITY.md](SECURITY.md) before using this on anything sensitive.
+
+AgentVolley starts the official, unmodified command-line tools. It never reads or stores their login tokens. You are responsible for following each provider's terms.
+
+## Contributing
+
+Bug reports from real use are the most useful thing right now. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+[MIT](LICENSE). This is an independent project, not affiliated with or endorsed by Anthropic or Google. Claude and Antigravity are trademarks of their owners.

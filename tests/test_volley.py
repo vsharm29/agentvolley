@@ -1,0 +1,168 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+from agentvolley import agents, cli, core  # noqa: E402
+
+FAKE = str(ROOT / "tests" / "fake_agent.py")
+CHECK = '"%s" check.py' % sys.executable
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True) if sys.version_info >= (3, 10) \
+            else tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name).resolve()
+        self.repo = base / "my repo"
+        self.repo.mkdir()
+        env = {"VOLLEY_HOME": str(base / "home"),
+               "VOLLEY_AGY_CMD": json.dumps([sys.executable, FAKE, "agy"]),
+               "VOLLEY_CLAUDE_CMD": json.dumps([sys.executable, FAKE, "claude"])}
+        patcher = mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("VOLLEY_WORKER", None)
+        (self.repo / "check.py").write_text(
+            "import sys, pathlib\npathlib.Path('build.out').write_text('x')\n"
+            "sys.exit('good' not in pathlib.Path('app/page.txt').read_text(encoding='utf-8'))\n")
+        self.git("init", "-q")
+        self.git("config", "user.email", "t@example.com")
+        self.git("config", "user.name", "t")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "first")
+
+    def git(self, *args):
+        return core.git(self.repo, *args)
+
+    def go(self, goal, to="antigravity", **kw):
+        kw.setdefault("checks", [CHECK])
+        return core.start(str(self.repo), goal, to, **kw)["job_id"]
+
+    def end(self, job):
+        core.wait(job, 40)
+        return core.result(job)
+
+    def test_both_directions_verify_and_accept(self):
+        for to in agents.AGENTS:
+            with self.subTest(to=to):
+                out = self.end(self.go("Build", to, allowed_paths=["app"]))
+                self.assertEqual(out["status"], "ready", out)
+                self.assertEqual(out["files"], ["app/page.txt"])  # no build.out, no .volley
+                self.assertTrue(out["checks"][0]["passed"])
+                self.assertFalse((self.repo / "app").exists())  # untouched until accepted
+                core.accept(out["job_id"])
+                self.assertIn("नमस्ते", (self.repo / "app/page.txt").read_text(encoding="utf-8"))
+                self.assertEqual(self.git("status", "--porcelain"), "A  app/page.txt")
+                self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
+                self.git("reset", "-q", "--hard")
+
+    def test_worker_claims_success_but_check_fails_then_fix(self):
+        job = self.go("BROKEN")
+        self.assertEqual(self.end(job)["status"], "checks_failed")
+        with self.assertRaises(core.VolleyError):
+            core.accept(job)
+        core.reply(job, "Make it good")
+        out = self.end(job)
+        self.assertEqual(out["status"], "ready", out)
+        self.assertIn("resumed=True", out["summary"])
+
+    def test_fix_rounds_are_limited(self):
+        job = self.go("CRASH")
+        for _ in range(core.MAX_FIX_ROUNDS):
+            self.assertEqual(self.end(job)["status"], "failed")
+            core.reply(job, "again")
+        self.assertIn("quota", " ".join(self.end(job)["problems"]))
+        with self.assertRaisesRegex(core.VolleyError, "ask the user"):
+            core.reply(job, "again")
+
+    def test_question_and_answer(self):
+        job = self.go("ASK")
+        out = self.end(job)
+        self.assertEqual((out["status"], out["question"]), ("needs_input", "Which colour?"))
+        core.reply(job, "Blue")
+        out = self.end(job)
+        self.assertEqual((out["status"], out["fix_rounds_used"]), ("ready", 0))
+
+    def test_scope_blocked_and_empty(self):
+        self.assertEqual(self.end(self.go("STRAY", allowed_paths=["app/"]))["status"], "out_of_scope")
+        out = self.end(self.go("BLOCKED"))
+        self.assertIn("Blocked actions: run_command", out["warnings"])
+        self.assertEqual(self.end(self.go("NOTHING"))["status"], "no_changes")
+        self.assertIn("nothing has been verified", " ".join(self.end(self.go("x", checks=[]))["warnings"]))
+
+    def test_status_then_cancel_kills_children(self):
+        job = self.go("SLEEP")
+        for _ in range(100):
+            now = core.status(job)
+            if now.get("steps"):
+                break
+            time.sleep(0.1)
+        self.assertEqual((now["status"], now["current_step"]), ("running", "Write slow.txt"))
+        pid = int((core.home() / "worktrees" / job / "child.pid").read_text())
+        self.assertEqual(core.cancel(job)["status"], "canceled")
+        if os.name != "nt":
+            time.sleep(0.3)
+            state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], stdout=subprocess.PIPE).stdout.decode().strip()
+            self.assertTrue(state == "" or state.startswith("Z"), state)
+
+    def test_conflict_changes_nothing(self):
+        job = self.go("Build")
+        self.end(job)
+        (self.repo / "app").mkdir()
+        (self.repo / "app/page.txt").write_text("mine")
+        with self.assertRaisesRegex(core.VolleyError, "nothing was changed"):
+            core.accept(job)
+        self.assertEqual((self.repo / "app/page.txt").read_text(), "mine")
+
+    def test_no_delegation_loops(self):
+        with mock.patch.dict(os.environ, {"VOLLEY_WORKER": "1"}):
+            with self.assertRaisesRegex(core.VolleyError, "already a delegated"):
+                self.go("x")
+
+    def test_setup_keeps_other_servers(self):
+        path = Path(self.tmp.name) / "c.json"
+        path.write_text('{"mcpServers": {"other": {"command": "x"}}, "theme": 1}')
+        with mock.patch.object(cli, "config_path", return_value=path), mock.patch("builtins.print"):
+            self.assertEqual(cli.setup("antigravity"), 0)
+            data = json.loads(path.read_text())
+            self.assertEqual((sorted(data["mcpServers"]), data["theme"]), (["agentvolley", "other"], 1))
+            path.write_text("{ // comment\n}")
+            self.assertEqual(cli.setup("antigravity"), 1)
+            self.assertEqual(path.read_text(), "{ // comment\n}")
+
+    def test_mcp_end_to_end(self):
+        env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))
+        proc = subprocess.Popen([sys.executable, "-m", "agentvolley", "mcp", "--as", "antigravity"], env=env,
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+
+        def ask(method, **params):
+            proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode() + b"\n")
+            proc.stdin.flush()
+            return json.loads(proc.stdout.readline())["result"]
+
+        try:
+            self.assertIn("instructions", ask("initialize", protocolVersion="2025-06-18"))
+            self.assertEqual(len(ask("tools/list")["tools"]), 8)
+            out = ask("tools/call", name="volley_start", arguments={"repo": str(self.repo), "goal": "Build", "checks": [CHECK]})
+            job = json.loads(out["content"][0]["text"])
+            self.assertEqual(job["to"], "claude")  # Antigravity's default partner
+            out = ask("tools/call", name="volley_wait", arguments={"job_id": job["job_id"]})
+            self.assertEqual(json.loads(out["content"][0]["text"])["status"], "ready")
+            self.assertTrue(ask("tools/call", name="volley_status", arguments={"job_id": "../x"})["isError"])
+        finally:
+            proc.stdin.close()
+            proc.wait(10)
+            proc.stdout.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

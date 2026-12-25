@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentvolley"
+version = "0.1.0"
+description = "Claude and Antigravity hand each other coding tasks, and nothing lands until it is verified."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+keywords = ["mcp", "claude-code", "claude-desktop", "antigravity", "ai-agents", "multi-agent", "git-worktree"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+]
+dependencies = []
+
+[project.scripts]
+volley = "agentvolley.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[project.urls]
+Homepage = "https://github.com/vsharm29/agentvolley"
+Issues = "https://github.com/vsharm29/agentvolley/issues"
+Changelog = "https://github.com/vsharm29/agentvolley/blob/main/CHANGELOG.md"
+
+[tool.ruff]
+line-length = 130
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
