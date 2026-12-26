@@ -39,3 +39,23 @@ Run `volley setup`. It checks both sign-ins and offers to open the missing one. 
 ## A job is `lost`
 
 The computer restarted or slept for a long time. Start the task again.
+
+## `volley doctor` says that asking for help is broken
+
+The hook in the app's settings points to a Python or a script that is gone, for example because AgentVolley was moved or uninstalled without `volley setup --remove`. Your chats go on normally. Run `volley setup` to repair it. If it says that the settings cannot be read, fix that file first.
+
+## It says that nothing is running, but the other one is working
+
+Possible reasons:
+
+- You did not agree to the hook during setup. Run `volley setup` (or `volley setup --questions`) to add it.
+- The app was not restarted after setup. Quit it completely and open it again.
+- The chat is open in another folder.
+- The other chat is waiting for you, not working on a turn.
+- Its last sign of life was more than 30 minutes ago.
+
+## The other one did not answer in time
+
+A busy chat can only answer between two steps. It was probably inside a long step, or waiting for a permission click. Ask again once it moves on.
+
+If you pressed Stop in an Antigravity chat, it still counts as working for up to 30 minutes, because Antigravity does not report the stop. Send that chat a new message, or wait. When you get a list of several chats, it says how long ago each one did its last step.

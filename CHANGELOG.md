@@ -4,6 +4,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-26
+
+Ask whether the other one needs help.
+
+### Added
+
+- Ask one app whether the other needs help with work in progress, even work you started in a normal chat (*"Does Claude need help?"* or *"Does Antigravity need help?"*). If it does, it hands over a separate part with `volley_start` and stays in charge. `volley setup` asks before adding the official hooks to Claude Code and Antigravity (`--questions` turns them on without asking, `--no-questions` and `--remove` take them out).
+
+### Fixed
+
+- `volley setup --remove` reports what it could not remove, and no longer suggests uninstalling after a problem.
+- `volley setup` keeps the permissions of the apps' settings files, and a settings file that is a link stays one.
+- `volley doctor` no longer crashes on a settings file it cannot read.
+
 ## [0.2.0] - 2026-12-26
 
 A desktop widget for Windows.
@@ -83,7 +97,8 @@ First release.
 - Antigravity is told not to run commands that are not approved. Trying one ended the run without any work done.
 - `volley doctor --live` shows the real error message.
 
-[Unreleased]: https://github.com/vsharm29/agentvolley/compare/v0.2.0...main
+[Unreleased]: https://github.com/vsharm29/agentvolley/compare/v0.2.1...main
+[0.2.1]: https://github.com/vsharm29/agentvolley/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/vsharm29/agentvolley/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/vsharm29/agentvolley/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/vsharm29/agentvolley/compare/v0.1.0...v0.1.1

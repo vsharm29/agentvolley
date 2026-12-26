@@ -2,7 +2,7 @@
 import json
 import sys
 
-from . import __version__, agents, core, log, rules
+from . import __version__, agents, ask, core, log, rules
 
 PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 INSTRUCTIONS = """AgentVolley hands a whole coding task to another agent, which works in the background in its own git worktree.
@@ -15,6 +15,9 @@ INSTRUCTIONS = """AgentVolley hands a whole coding task to another agent, which 
 - When the user states a lasting wish about delegation ("never give the order code to Antigravity"), follow it and ask
   once: "Should I remember this for this project?" After a yes, call volley_remember. Never call it without that yes.
 - To have work checked rather than done, use volley_review. Use it when the user or the project rules ask for a second opinion.
+- "Does Claude need help?" or "Does Antigravity need help?" is about a chat that is working in the other app right now:
+  call volley_ask, only when the user asks, and show them the answer. Do not look at the project or at jobs instead.
+- When a message from AgentVolley asks whether you need help, answer it with volley_answer before your next step.
 - Always pass allowed_paths and checks. The checks are run by AgentVolley, not by the worker.
 - The worktree is a fresh checkout. Files that Git ignores are not in it (data, settings, installed dependencies). If the
   worker needs to know what is in one, put it in `goal`, but never passwords or keys. A check that fails only for want of
@@ -88,6 +91,22 @@ def tools(me):
             "timeout_minutes": {"type": "integer", "minimum": 1, "maximum": 240, "default": 20},
             "ignore_limit": {"type": "boolean", "description": "Only if the user says a reported usage limit is gone"},
         }, ["repo", "focus"] + ([] if other else ["to"])),
+        _tool("volley_ask", "Ask the %s chat that is working on this project right now whether it needs help, and get its answer. Use it "
+              "when the user asks \"Does %s need help?\" or how a chat in the other app is getting on. Only when the user asks, never "
+              "by yourself. Changes nothing." % (name, name), {
+            "repo": {"type": "string", "description": "Absolute path of the project folder"},
+            "to": {"type": "string", "enum": ["antigravity", "claude"],
+                   "description": "Who is asked" + (". Default: %s" % other if other else "")},
+            "chat": {"type": "string", "description": "Only after status choose: the chat the user picked"},
+            "question_id": {"type": "string", "description": "Only after status waiting: keep waiting for this question"},
+        }, ["repo"] + ([] if other else ["to"]), True),
+        _tool("volley_answer", "Answer AgentVolley's question whether you need help. Only when a message in this chat gave you a "
+              "question_id. If you need help, then hand over the part with volley_start.", {
+            "question_id": {"type": "string"},
+            "needs_help": {"type": "boolean"},
+            "answer": {"type": "string", "description": "One to three sentences for the user: what you are doing, how far you are, "
+                                                        "and which part you hand over, if any"}},
+              ["question_id", "needs_help", "answer"]),
         _tool("volley_status", "Progress and health of one job: is the other agent working, quiet or stuck?", job, ["job_id"], True),
         _tool("volley_wait", "Wait up to 45 seconds for a job to finish.",
               dict(job, seconds={"type": "integer", "minimum": 1, "maximum": 45, "default": 45}), ["job_id"], True),
@@ -117,6 +136,11 @@ def call(me, name, args):
         args = dict(args)
         args.setdefault("to", {"claude": "antigravity", "antigravity": "claude"}.get(me))
         return (core.start if name == "volley_start" else core.review)(sender=me or "another agent", **args)
+    if name == "volley_ask":
+        return ask.ask(args["repo"], args.get("to") or {"claude": "antigravity", "antigravity": "claude"}.get(me), me,
+                       args.get("chat"), args.get("question_id"))
+    if name == "volley_answer":
+        return ask.answer(args["question_id"], args["needs_help"], args["answer"])
     if name == "volley_wait":
         return core.wait(args["job_id"], max(1, min(int(args.get("seconds", 45)), 45)))
     if name == "volley_accept":

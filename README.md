@@ -42,7 +42,7 @@ pipx install agentvolley
 volley setup
 ```
 
-This connects Claude and Antigravity, and helps you sign in to both. On Windows, it also offers the desktop widget.
+This connects Claude and Antigravity, and helps you sign in to both. It also asks before letting one app ask the other if it needs help. On Windows, it also offers the desktop widget.
 
 ### 3. Restart Claude and Antigravity
 
@@ -77,6 +77,7 @@ Ask Claude or Antigravity in plain language. There are no commands to learn.
 | Share a large task | *Build a booking page with tests.* |
 | Choose who does the work | *Have Antigravity build the settings page.* |
 | Get a second opinion | *Ask Claude to review what you just did.* |
+| Help with work in progress | *Does Claude need help?* |
 | Check progress | *What is the status of the Antigravity task?* |
 | Set a project rule | *Never give the payment code to Antigravity.* |
 
@@ -87,6 +88,7 @@ It works in both directions, in **Claude Code**, **Claude Desktop** and **Antigr
 - **Uses both plans.** Antigravity handles pages and long tasks, and Claude keeps its usage for the difficult parts.
 - **Works in parallel.** The second agent has its own copy of the project, so the two never overwrite each other.
 - **Checks the work.** Results are tested before they reach your project, and sent back if something is wrong.
+- **Offers help.** Ask one app whether the other needs help with work in progress, even work you started yourself.
 - **Keeps you in control.** Nothing is committed for you. If the agents still disagree after three rounds, they ask you.
 - **Handles usage limits.** If one plan runs out, the other agent finishes the task and tells you.
 

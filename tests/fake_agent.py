@@ -10,6 +10,9 @@ kind, args = sys.argv[1], sys.argv[2:]
 if args == ["auth", "status"]:
     print(json.dumps({"loggedIn": "FAKE_SIGNED_OUT" not in os.environ}))
     sys.exit(0)
+if args == ["agents", "--json"]:
+    print(os.environ.get("FAKE_CHATS", "[]"))
+    sys.exit(0)
 chat = args == ["acp"]
 prompt_id = None
 
