@@ -20,7 +20,11 @@ All are optional environment variables.
 | Path | Content |
 |---|---|
 | `~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md` | If you agreed during setup: one marked section. A backup is made first |
+| `~/.claude/settings.json` | If you agreed during setup: hooks for Claude Code (events `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `Stop`, `SessionEnd`). A backup is made first and everything else stays |
+| `~/.gemini/config/hooks.json` | If you agreed during setup: the `agentvolley` hook entry for Antigravity (events `PreInvocation`, `Stop`). A backup is made first and everything else stays |
 | `AGENTS.md`, `CLAUDE.md` in a project | If you asked an agent to remember a rule: one marked section, and a line that points Claude Code to it |
+| `~/.agentvolley/chats` | Which chat is working in which folder right now, with the first 80 characters of your message so several chats can be told apart. Deleted when the chat finishes its turn. A chat that cannot report its end (you pressed Stop, or it crashed) leaves its file behind. Such a file is deleted at the first new message in any chat after a day |
+| `~/.agentvolley/questions` | Small files for questions and answers between chats. Deleted at the first new message in any chat after a day |
 | `~/.agentvolley/logs/YYYY-MM.jsonl` | The history of all handovers, one line per event. Kept for six months |
 | `~/.agentvolley/reports` | Files made by `volley report` |
 | `~/.agentvolley/jobs/<id>/state.json` | Current status |
@@ -31,9 +35,9 @@ All are optional environment variables.
 
 ### The history of handovers
 
-Each line is JSON with `time`, `level` (`info`, `warning`, `error`) and `event`: `handover`, `result`, `reply`, `needs_human`, `accepted`, `conflict`, `closed`, `lost`, `refused`, or `error` for a mistake in AgentVolley itself. Results add the status, seconds, round, and the number of files and failed checks.
+Each line is JSON with `time`, `level` (`info`, `warning`, `error`) and `event`: `handover`, `result`, `reply`, `needs_human`, `accepted`, `conflict`, `closed`, `lost`, `refused`, `asked`, `answered`, or `error` for a mistake in AgentVolley itself. Results add the status, seconds, round, and the number of files and failed checks. `asked` and `answered` hold no text.
 
-It never holds prompts, code or file contents. Keys, e-mail addresses, folder names and your user name are taken out of error messages. The name of a file in an error message stays, because it helps to find the problem. Nothing is sent anywhere. `volley report` also replaces the names of your projects. Read a report before you share it, because no filter is perfect.
+It never holds prompts, code or file contents. Separately, while a chat is working and hooks are turned on, `~/.agentvolley/chats` briefly keeps the first 80 characters of your message so several chats can be told apart; it is not part of the history. The table above says when it is deleted. `volley setup --no-questions` and `--remove` delete both folders at once. Keys, e-mail addresses, folder names and your user name are taken out of error messages. The name of a file in an error message stays, because it helps to find the problem. Nothing is sent anywhere. `volley report` also replaces the names of your projects. Read a report before you share it, because no filter is perfect.
 
 Job folders are kept after a job ends. Delete old ones whenever you like.
 

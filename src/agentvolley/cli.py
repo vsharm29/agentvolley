@@ -9,7 +9,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import __version__, acp, agents, core, log, mcp, rules, runner, widget
+from . import __version__, acp, agents, ask, core, hooks, log, mcp, rules, runner, widget
 
 APPS = ("claude-code", "claude-desktop", "antigravity")
 NAMES = {"claude-code": "Claude Code", "claude-desktop": "Claude Desktop", "antigravity": "Antigravity", "claude": "Claude"}
@@ -61,17 +61,21 @@ def config_paths(app):
 
 def connection(path):
     """What one settings file says about us, without showing anything private from it."""
-    if not path.exists():
-        return "no settings file"
     try:
+        if not path.exists():
+            return "no settings file"
         servers = json.loads(path.read_text(encoding="utf-8-sig") or "{}").get("mcpServers") or {}
         ours, others = servers.get("agentvolley"), sorted(n for n in servers if n != "agentvolley")
-    except (ValueError, AttributeError):
+        command = ours.get("command") or "" if ours else None
+        there = ours and Path(command).exists()
+    except OSError:
+        return "cannot be read"
+    except (ValueError, AttributeError, TypeError):
         return "cannot be read (not plain JSON)"
     names = "; other servers: %s" % (", ".join(others) or "none")
     if not ours:
         return "NOT CONNECTED" + names
-    return ("connected" if Path(ours.get("command", "")).exists() else "BROKEN, its Python is gone: %s" % ours.get("command")) + names
+    return ("connected" if there else "BROKEN, its Python is gone: %s" % command) + names
 
 
 def show_connections():
@@ -163,31 +167,78 @@ This adds a few lines to your personal instruction files. Undo it with `volley s
 
 
 def set_auto(apps, auto):
-    """auto: True, False, or None to ask."""
+    """auto: True, False, or None to ask. Returns False if something could not be changed."""
     apps = [a for a in apps if a in ("claude-code", "antigravity")]
     if not apps:
-        return
+        return True
     if auto is None:
         if any(rules.has_personal(a) for a in apps):
             auto = True  # they said yes before, so just bring the text up to date
         elif not sys.stdin.isatty():
             print("\nTo let the agents delegate on their own, run: volley setup --auto")
-            return
+            return True
         else:
             answer = input(QUESTION).strip().lower()
             if answer not in ("", "y", "yes"):
                 print("Fine. They will delegate mainly when you ask.")
-                return
+                return True
             auto = True
+    good = True
     for app in apps:
         try:
             path = rules.set_personal(app, auto)
-        except core.VolleyError as exc:
+        except (core.VolleyError, OSError) as exc:
+            good = False
             print(exc)
             continue
         if path:
             detail("%s %s" % ("Updated" if auto else "Removed our section from", path))
-    row(True if auto else None, "Sharing work", "On, without being asked" if auto else "Only when you ask")
+    row(good and (True if auto else None), "Sharing work",
+        "Not finished, see above" if not good else "On, without being asked" if auto else "Only when you ask")
+    return good
+
+
+HELP_QUESTION = """
+Let you ask one app whether the other needs help with what it is doing right now?
+This adds a small step to the settings of Claude Code and Antigravity: they note which chat is working in which folder,
+only on this computer, and pass your question on. A backup is made first. Undo it with `volley setup --no-questions`.
+[Y/n] """
+
+
+def set_questions(apps, on):
+    """on: True, False, or None to ask. Someone who said yes before is not asked again."""
+    apps = [a for a in apps if a in hooks.EVENTS]
+    if not apps:
+        if on is not None:
+            row(None, "Asking for help", "Changes nothing in Claude Desktop: its own chats cannot be asked, and they can always ask")
+        return True
+    if on is None:
+        on = any(hooks.active(a) for a in apps)
+        if not on:
+            for app in apps:
+                if hooks.state(app) == "unreadable":
+                    print("Could not read %s" % hooks.settings_file(app))
+            if not sys.stdin.isatty():
+                print("\nTo be able to ask one app whether the other needs help, run: volley setup --questions")
+                return True
+            on = input(HELP_QUESTION).strip().lower() in ("", "y", "yes")
+            if not on:
+                return True
+    good = True
+    for app in apps:
+        try:
+            path = hooks.change(app, on)
+        except (core.VolleyError, OSError) as exc:
+            good = False
+            print(exc)
+            continue
+        if path:
+            detail("%s %s" % ("Updated" if on else "Removed our part from", path))
+    if not on and not ask.forget([a.partition("-")[0] for a in apps]):
+        good = False
+        print("Some files in %s are in use. Please delete the folders chats and questions there by hand." % core.home())
+    row(good and (True if on else None), "Asking for help", "Not finished, see above" if not good else "On" if on else "Off")
+    return good
 
 
 WIDGET_QUESTION = """
@@ -215,24 +266,47 @@ def set_widget(on=None):
     return True
 
 
+def remove(app):
+    """Goes on after a problem, so that as much as possible is gone. The hooks count most: they run at every step."""
+    try:
+        good = not setup(app, remove=True)
+    except (core.VolleyError, OSError) as exc:
+        good = False
+        print(exc)
+    if app in hooks.EVENTS:
+        good = set_questions([app], False) and good
+    return finish_removal(good, "volley setup %s --remove" % app)
+
+
+def finish_removal(good, command):
+    if not good:
+        print("\nNot finished. Fix the points marked with \u2717, then run `%s` again. Keep the program until then." % command)
+    return 0 if good else 1
+
+
 def remove_all():
     title("Removing AgentVolley from your apps")
-    for app in APPS:
-        if installed(app):
-            setup(app, remove=True)
-    set_auto(APPS, False)
-    widget.forget()
+    good = [not setup(app, remove=True) for app in APPS if installed(app)]
+    good += [set_auto(APPS, False), set_questions(APPS, False)]
+    try:
+        widget.forget()
+    except (core.VolleyError, OSError) as exc:
+        good.append(False)
+        row(False, "Widget", str(exc))
+    if not all(good):
+        return finish_removal(False, "volley setup --remove")
     print("\nDone. Quit and reopen the apps. To remove the program too: pip uninstall agentvolley")
     return 0
 
 
-def setup_all(auto=None):
+def setup_all(auto=None, questions=None):
     found = [app for app in APPS if installed(app)]
     if not found:
         raise core.VolleyError("Found neither Claude nor Antigravity on this computer.")
     title("Connecting your apps")
     failed = sum([bool(setup(app)) for app in found])
-    set_auto(found, auto)
+    failed += not set_auto(found, auto)
+    failed += not set_questions(APPS if questions is False else found, questions)
     set_widget()
     ready = check_agents()
     if failed or not ready:
@@ -256,16 +330,27 @@ def _setup(app, remove):
         exe = (agents.base_command("claude") or [None])[0]
         if not exe:
             raise core.VolleyError("'claude' was not found on PATH.")
-        subprocess.call([exe, "mcp", "remove", "--scope", "user", "agentvolley"],
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        gone = subprocess.run([exe, "mcp", "remove", "--scope", "user", "agentvolley"], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if remove:
-            return 0
+            said = gone.stdout.decode("utf-8", "replace").strip()
+            if not gone.returncode or "No MCP server" in said:  # it also fails if there was nothing to remove
+                return 0
+            print(said)
+            return 1
         proc = subprocess.run([exe, "mcp", "add", "--scope", "user", "agentvolley", "--", entry["command"]] + entry["args"],
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         said = proc.stdout.decode("utf-8", "replace").strip()
         (print if proc.returncode else detail)(said)
         return proc.returncode
-    return max([setup_file(app, path, entry, remove) for path in config_paths(app)])
+    codes = []
+    for path in config_paths(app):
+        try:
+            codes.append(setup_file(app, path, entry, remove))
+        except OSError as exc:
+            codes.append(1)
+            print(exc)
+    return max(codes)
 
 
 def setup_file(app, path, entry, remove):
@@ -297,12 +382,11 @@ def setup_file(app, path, entry, remove):
         detail("Backup: %s" % backup)
     if remove:
         data.get("mcpServers", {}).pop("agentvolley", None)
-        core.write_json(path, data)
+        core.write_settings(path, data)
         detail("Removed from %s" % path)
         return 0
     data.setdefault("mcpServers", {})["agentvolley"] = entry
-    path.parent.mkdir(parents=True, exist_ok=True)
-    core.write_json(path, data)
+    core.write_settings(path, data)
     detail("Added to %s" % path)
     return 0
 
@@ -400,6 +484,21 @@ def doctor(live):
     print(paint("AgentVolley %s" % __version__, "1"))
     healthy = check_agents(paths=True)
     connected = show_connections()
+    asking = [app for app in hooks.EVENTS if installed(app)]
+    if asking:
+        states = {app: hooks.state(app) for app in asking}
+        def those(*which):
+            return " and ".join(NAMES[a] for a, s in states.items() if s in which)
+        if those("broken", "unreadable"):
+            healthy = False
+            row(False, "Asking for help", ". ".join(filter(None, [
+                those("broken") and "Broken in %s, its Python or script is gone. Run `volley setup`" % those("broken"),
+                those("unreadable") and "The settings of %s cannot be read" % those("unreadable")])))
+        elif those("old"):
+            row(None, "Asking for help", "From another version in %s. Run `volley setup`" % those("old"))
+        else:
+            row(True if not those("off") else None, "Asking for help", "On" if not those("off") else "Off" if not those("on") else
+                "Only in %s. Run `volley setup`" % those("on"))
     if widget.packaged() and widget.wanted():
         fresh = widget.current()
         row(True if fresh else None, "Widget", "On" if fresh else "From an older version. Run `volley setup`")
@@ -496,6 +595,10 @@ def main(argv=None):
     p.add_argument("--force", action="store_true", help="accept despite failed checks or scope")
     p.add_argument("--partial", action="store_true", help="take unfinished work")
     sub.add_parser("list", help="recent jobs")
+    p = sub.add_parser("answer", help="for agents: answer the question whether they need help")
+    p.add_argument("question")
+    p.add_argument("needs_help", choices=("yes", "no"))
+    p.add_argument("text")
     p = sub.add_parser("logs", help="show what was handed over, and how it went")
     p.add_argument("--errors", action="store_true", help="only the problems")
     p.add_argument("--days", type=int, default=30)
@@ -508,6 +611,10 @@ def main(argv=None):
     group = p.add_mutually_exclusive_group()
     group.add_argument("--auto", action="store_true", default=None, help="let the agents delegate on their own, without asking you now")
     group.add_argument("--no-auto", dest="auto", action="store_false", help="take that permission back")
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--questions", action="store_true", default=None,
+                       help="let you ask one app whether the other needs help, without asking you now")
+    group.add_argument("--no-questions", dest="questions", action="store_false", help="take that out of the apps again")
     p.add_argument("--remove", action="store_true", help="undo what setup did")
     p.add_argument("--project", action="store_true", help="only add rules to the project you are in")
     p.add_argument("--yes", action="store_true", help="do not ask for confirmation")
@@ -526,24 +633,26 @@ def main(argv=None):
             return mcp.serve(a.me)
         if a.cmd == "setup":
             if a.project:
-                if a.app or a.auto is not None:
-                    parser.error("--project cannot be combined with an app, --auto or --no-auto")
+                if a.app or a.auto is not None or a.questions is not None:
+                    parser.error("--project cannot be combined with an app or another choice")
                 return setup_project(Path.cwd(), a.remove, a.yes)
             if a.remove:
-                return setup(a.app, remove=True) if a.app else remove_all()
-            if a.auto is False:
-                set_auto([a.app] if a.app else APPS, False)
-                return 0
+                return remove(a.app) if a.app else remove_all()
+            if False in (a.auto, a.questions) and True not in (a.auto, a.questions):  # only take something back
+                chosen = [a.app] if a.app else APPS
+                good = [set_auto(chosen, False)] if a.auto is False else []
+                good += [set_questions(chosen, False)] if a.questions is False else []
+                return 0 if all(good) else 1
             if in_project_venv():
                 print(VENV % sys.prefix)
                 if not confirm("Use this copy anyway?", a.yes):
                     return 1
             if not a.app:
-                return setup_all(a.auto)
+                return setup_all(a.auto, a.questions)
             code = setup(a.app)
-            if a.auto:
-                set_auto([a.app], True)
-            return code
+            good = [set_auto([a.app], a.auto)] if a.auto is not None else []
+            good += [set_questions([a.app], a.questions)] if a.questions is not None else []
+            return code if all(good) else 1
         if a.cmd == "widget":
             return 0 if set_widget(not a.off) else 1
         if a.cmd == "doctor":
@@ -570,6 +679,8 @@ def main(argv=None):
             out = core.reply(a.job, None, a.message) if a.decide else core.reply(a.job, a.message)
         elif a.cmd == "accept":
             out = core.accept(a.job, a.force, a.partial)
+        elif a.cmd == "answer":
+            out = ask.answer(a.question, a.needs_help == "yes", a.text)
         elif a.cmd == "list":
             out = core.list_jobs()
         else:

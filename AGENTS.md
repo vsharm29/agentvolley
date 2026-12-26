@@ -19,8 +19,11 @@ AgentVolley lets Claude and Antigravity hand coding tasks and reviews to each ot
 - `src/agentvolley/__main__.py`: entry point for `python -m agentvolley`.
 - `src/agentvolley/acp.py`: drives `agy acp` (JSON-RPC over stdio) and limits file actions to the worktree.
 - `src/agentvolley/agents.py`: builds agent commands, recognises sign-out text, and reads agent output.
+- `src/agentvolley/ask.py`: questions to the chat that is working in the other app.
 - `src/agentvolley/cli.py`: `volley` CLI, including `setup` and `doctor`.
 - `src/agentvolley/core.py`: manages jobs (`start`, `review`, `status`, `wait`, `result`, `reply`, `cancel`, `accept`) using plain files and git worktrees.
+- `src/agentvolley/hook.py`: script the apps run at each step; stands alone and must stay fast.
+- `src/agentvolley/hooks.py`: adds and removes our hooks in the apps' settings.
 - `src/agentvolley/limits.py`: detects usage limits and stores reset times in `limits.json`.
 - `src/agentvolley/log.py`: history of handovers in monthly files, `volley logs` and `volley report`. Never log prompts, code or file contents.
 - `src/agentvolley/mcp.py`: minimal stdio MCP server exposing the `volley_*` tools.
@@ -30,6 +33,8 @@ AgentVolley lets Claude and Antigravity hand coding tasks and reviews to each ot
 - `.github/windows-wheel.sh`: builds the Windows package with the widget inside. Used by pull requests and releases.
 - `widget/`: source of the desktop widget for Windows (Tauri). Only the finished program goes into the Windows package. It only reads `~/.agentvolley`. `ui/moods.mjs` decides what to show.
 - `tests/fake_agent.py`: stand-in for `agy` and `claude` used by the tests.
+- `tests/test_ask.py`: tests for `ask.py`.
+- `tests/test_hook.py`: tests for `hook.py`.
 
 ## Rules
 

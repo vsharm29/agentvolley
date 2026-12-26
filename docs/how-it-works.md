@@ -50,14 +50,48 @@ The agent you talk to works in your project folder. The other one gets its own c
 
 *"Ask Claude to review what you just did."* A review job shows the other agent your current changes, committed or not. It answers `approve` or `changes` with reasons, and it cannot change your files. The agents can then discuss it until they agree, or until you have to decide.
 
+## Does the other one need help?
+
+This is about work in progress, including work you started in a normal chat. Ask Antigravity *"Does Claude need help?"*, or ask Claude *"Does Antigravity need help?"*. The question goes to the other app's chat that is working on this project right now, and its answer comes back.
+
+```mermaid
+sequenceDiagram
+    participant A as Agent you talk to
+    participant V as AgentVolley
+    participant H as Hook in other app
+    participant B as Busy chat
+    A->>V: volley_ask
+    V->>V: save question file
+    H->>V: between two steps, check for question
+    H-->>B: pass on the question
+    B->>V: volley_answer
+    V-->>A: answer (within 3 minutes)
+```
+
+| Outcome | What happens |
+|---|---|
+| Help is needed | The busy chat picks a separate part and hands it over with `volley_start`. It stays in charge: it checks the result and accepts it |
+| No help is needed | The answer comes back and nothing is handed over |
+| Nothing is running | You are told so |
+| No answer in time | You are told so, never after more than 3 minutes. The busy chat can only answer between two steps, so a long command can make it miss the question |
+| Several chats on the project | You get a short list and choose which chat to ask |
+
+A question never changes files and approves nothing, and its text is fixed. The same chat is not asked again within 5 minutes (the last answer is shown again), and there are at most 10 questions per project per hour. Delegated jobs can neither ask nor be asked.
+
+`volley setup` asks first, then adds a small official hook to each app: Claude Code (also inside the Claude desktop app) in `~/.claude/settings.json` for events `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `Stop` and `SessionEnd`, and Antigravity (app and CLI) in `~/.gemini/config/hooks.json` as entry `agentvolley` for events `PreInvocation` and `Stop`. A backup of the file is made first and everything else in it stays. `volley setup --questions` turns it on without asking, `volley setup --no-questions` takes it out, and `volley setup --remove` takes it out too.
+
+The hook is `src/agentvolley/hook.py`. At each step it notes which chat is working in which folder in `~/.agentvolley/chats` (with the first 80 characters of your message so several chats can be told apart; deleted when the chat finishes its turn, or after about a day if it never reports that), and hands over a waiting question. For Claude Code, the list of several chats shows their titles instead, which `claude agents --json` provides. It adds about 0.2 seconds per step, uses no tokens, and never reads the chat history. A subagent counts as a sign of life of its main chat, but does not change its folder or task. If the hook fails, or its file is gone, the chat simply goes on: the command in the settings always exits with 0, because Claude Code takes the exit code 2 as an order to block your message.
+
+Questions and answers are small files in `~/.agentvolley/questions`. They are deleted at the first new message in any chat after a day, and at once with `--no-questions` or `--remove`. The history of handovers gets the events `asked` and `answered` without any text. The tools `volley_ask` (asks and waits) and `volley_answer` (used by the busy chat) work like the other volley tools and may need to be allowed once in the app.
+
 ## Who can send, who can receive
 
-| | Sends tasks | Receives tasks |
-|---|---|---|
-| Claude Code | Yes | Yes |
-| Claude Desktop | Yes | Through the `claude` command |
-| Antigravity CLI | Yes | Yes |
-| Antigravity app | Yes | Through the `agy` command |
+| | Sends tasks | Receives tasks | Can ask | Can be asked |
+|---|---|---|---|---|
+| Claude Code | Yes | Yes | Yes | Yes |
+| Claude Desktop | Yes | Through the `claude` command | Yes | No (its normal chat has no hooks; Claude Code inside it can) |
+| Antigravity CLI | Yes | Yes | Yes | Yes |
+| Antigravity app | Yes | Through the `agy` command | Yes | Yes |
 
 ## Commands
 
@@ -69,9 +103,11 @@ The agents do all of this for you. The commands are for looking under the hood.
 | `volley setup` / `volley doctor --live` | Connect the apps, or test both agents |
 | `volley setup --project` | Add delegation rules to the project you are in, for the whole team |
 | `volley setup --no-auto` / `--remove` | Stop delegating unasked, or undo everything setup did |
+| `volley setup --questions` / `--no-questions` | Turn on questions about work in progress without asking, or remove the hooks |
 | `volley start <agent> "<goal>" --allow PATH --check CMD` | Give a task to `antigravity` or `claude` |
 | `volley review <agent> "<focus>" --since COMMIT` | Get a second opinion on your current changes |
 | `volley status [job]` / `volley list` | See progress |
+| `volley answer <question> yes "<text>"` | Used by a busy agent whose app does not have the new tool yet, because it was not restarted since an update |
 | `volley wait [job]` | Block until the job ends, then print the outcome |
 | `volley result [job]` | Files, check results, warnings and patch path |
 | `volley reply <job> "<message>"` | Answer a question or ask for fixes. Add `--decide` to settle a disagreement |

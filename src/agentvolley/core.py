@@ -35,7 +35,7 @@ def job_dir(job_id):
     return path
 
 
-def _retry(action):
+def retry(action):
     """Windows refuses while another process has the file open."""
     for _ in range(20):
         try:
@@ -48,11 +48,27 @@ def _retry(action):
 def write_json(path, data):
     tmp = path.with_name(path.name + ".%s.tmp" % secrets.token_hex(3))
     tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    _retry(lambda: os.replace(tmp, path))
+    retry(lambda: os.replace(tmp, path))
+
+
+def write_settings(path, data):
+    """For the settings files of the apps. They can hold keys and can be links, so permissions and links stay as they are."""
+    path = Path(os.path.realpath(path))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    known = path.exists()
+    tmp = path.with_name(path.name + ".%s.tmp" % secrets.token_hex(3))
+    try:
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600 if known else 0o666), "w", encoding="utf-8") as out:
+            out.write(json.dumps(data, indent=2))
+        if known:
+            shutil.copymode(path, tmp)
+        retry(lambda: os.replace(tmp, path))
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def read_json(path):
-    return json.loads(_retry(lambda: path.read_text(encoding="utf-8")))
+    return json.loads(retry(lambda: path.read_text(encoding="utf-8")))
 
 
 def plain_parts(path):
