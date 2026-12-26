@@ -19,6 +19,8 @@ class AcpError(Exception):
 
 
 def inside(path, folder):
+    if "\0" in path:  # on Windows, Python 3.13 and newer do not complain about it
+        return False
     try:
         return _inside(path, folder)
     except (OSError, ValueError, RuntimeError):  # a path that cannot exist, or links that go in circles
