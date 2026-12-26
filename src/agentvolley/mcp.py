@@ -131,7 +131,38 @@ def tools(me):
     ]
 
 
+TYPES = {"string": (str, "text"), "boolean": (bool, "true or false"), "integer": (int, "a whole number"),
+         "array": (list, "a list of text")}
+
+
+def checked(me, name, args):
+    """The arguments, if they have the types we announced. Apps do not check that for us, and a text where a list
+    belongs would be taken apart into letters."""
+    tool = next((t["inputSchema"] for t in tools(me) if t["name"] == name), None)
+    if tool is None:
+        raise core.VolleyError("Unknown tool: %s" % name)
+    if not isinstance(args, dict):
+        raise core.VolleyError("Wrong input: the arguments must be an object. Nothing was done.")
+    args = {key: value for key, value in args.items() if value is not None}  # some models send null for "not given"
+    for key in tool["required"]:
+        if key not in args:
+            raise core.VolleyError("Wrong input: '%s' is missing. Nothing was done." % key)
+    for key, value in args.items():
+        kind = tool["properties"].get(key, {}).get("type")
+        if not kind:
+            continue
+        if kind == "integer" and isinstance(value, float) and value.is_integer():
+            args[key] = value = int(value)  # JSON does not tell 30 from 30.0
+        expected, words = TYPES[kind]
+        if not isinstance(value, expected) or kind == "integer" and isinstance(value, bool) \
+                or kind == "array" and not all(isinstance(entry, str) for entry in value):
+            raise core.VolleyError("Wrong input: '%s' must be %s%s. Nothing was done." % (
+                key, words, ', for example ["one", "two"]' if kind == "array" else ""))
+    return args
+
+
 def call(me, name, args):
+    args = checked(me, name, args)
     if name in ("volley_start", "volley_review"):
         args = dict(args)
         args.setdefault("to", {"claude": "antigravity", "antigravity": "claude"}.get(me))
@@ -170,7 +201,8 @@ def handle(me, request):
         return {"tools": tools(me)}
     if method == "tools/call":
         try:
-            data, failed = call(me, params.get("name"), params.get("arguments") or {}), False
+            asked = params.get("arguments")
+            data, failed = call(me, params.get("name"), {} if asked is None else asked), False
         except core.VolleyError as exc:
             log.write("refused", level="warning", where=params.get("name"), error=log.clean(exc))
             data, failed = {"error": str(exc)}, True

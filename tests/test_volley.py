@@ -14,7 +14,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
-from agentvolley import acp, agents, cli, core, limits, log, mcp, rules, widget  # noqa: E402
+from agentvolley import acp, agents, cli, core, limits, log, mcp, rules, runner, widget  # noqa: E402
 
 FAKE = str(ROOT / "tests" / "fake_agent.py")
 CHECK = '"%s" check.py' % sys.executable
@@ -119,6 +119,91 @@ class Case(unittest.TestCase):
         self.assertEqual((self.repo / "art/my pic.bin").read_bytes(), bytes(range(256)))
         self.assertTrue((self.repo.parent / "outside.txt").exists())
 
+    def need_links(self):
+        try:
+            os.symlink("nothing", Path(self.tmp.name) / "try")
+        except OSError:
+            self.skipTest("this user may not make links")
+
+    def tree(self, links):
+        """A git tree with these links, made without the file system, so that it works everywhere."""
+        env = {"GIT_INDEX_FILE": str(Path(self.tmp.name) / "links-index")}
+        core.git(self.repo, "read-tree", "HEAD", env=env)
+        for name, target in links.items():
+            blob = core.git(self.repo, "hash-object", "-w", "--stdin", data=target.encode())
+            core.git(self.repo, "update-index", "--add", "--cacheinfo", "120000,%s,%s" % (blob, name), env=env)
+        return core.git(self.repo, "write-tree", env=env)
+
+    def test_which_links_lead_out_of_the_project(self):
+        for links, bad in (
+                ({"a": "check.py", "app/b": "../check.py", "c": "not/there", "d": ".", "e": "app/../x"}, []),
+                ({"a": "../x"}, ["a"]), ({"app/b": "../../x"}, ["app/b"]), ({"a": "app/../../x"}, ["a"]),
+                ({"a": "/etc/passwd"}, ["a"]), ({"a": "C:/Users"}, ["a"]), ({"a": "C:\\Users"}, ["a"]),
+                ({"a": "..\\x"}, ["a"]), ({"a": "\\\\server\\share"}, ["a"]),
+                ({"a": ".git/hooks"}, ["a"]), ({"a": ".GIT./hooks"}, ["a"]),
+                ({"a": "GIT~1/config"}, ["a"]), ({"app/b": "../git~1"}, ["app/b"]), ({"a": "Git~1/hooks/x"}, ["a"]),
+                ({"a": "b/config", "b": "gIT~1"}, ["a", "b"]), ({"a": "GIT~10/x", "b": "my-git~1"}, []),
+                ({"a": ".github/x"}, []),
+                ({"deep/d": "..", "x": "deep/d/../y"}, ["x"]),  # by its letters alone, x stays inside
+                ({"deep/d": "..", "x": "Deep/D/../y"}, ["x"]),
+                ({"a": "b", "b": "../x"}, ["a", "b"]), ({"a": "b", "b": "a"}, ["a", "b"])):
+            with self.subTest(links=links):
+                self.assertEqual(core.bad_links(self.repo, "HEAD", self.tree(links)), bad)
+        old = self.tree({"mine": "../shared", "in": "sub/../x"})
+        self.assertEqual(core.bad_links(self.repo, old, self.tree({"mine": "../shared", "in": "sub/../x"})), [])
+        self.assertEqual(core.bad_links(self.repo, old, self.tree({"mine": "../other"})), ["mine"])
+        self.assertEqual(core.bad_links(self.repo, old, self.tree({"in": "sub/../x", "sub": "."})), ["in"])
+
+    def test_a_link_out_of_the_project_is_never_offered(self):
+        self.need_links()
+        job = self.go("Build LINK out to ../../secret", checks=["echo ran> ran.txt"])
+        out = self.end(job)
+        self.assertEqual(out["status"], "out_of_scope", out)
+        self.assertIn("lead out of the project are not allowed: out", out["problems"][0])
+        self.assertNotIn("checks", out)
+        with self.assertRaisesRegex(core.VolleyError, "lead out"):
+            core.accept(job, force=True)
+        # Even if the runner had missed it
+        folder = core.job_dir(job)
+        core.write_json(folder / "state.json", dict(core.read_json(folder / "state.json"), status="ready"))
+        with self.assertRaisesRegex(core.VolleyError, "lead out"):
+            core.accept(job)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_links_inside_the_project_keep_working(self):
+        self.need_links()
+        self.git("config", "core.symlinks", "true")
+        job = self.go("Build LINK same.py to check.py LINK later to not/there")
+        self.assertEqual(self.end(job)["status"], "ready")
+        self.assertEqual(core.accept(job)["status"], "accepted")
+        self.assertEqual((os.readlink(self.repo / "same.py"), os.readlink(self.repo / "later").replace("\\", "/")),
+                         ("check.py", "not/there"))
+
+    def test_two_harmless_links_that_lead_out_together(self):
+        self.need_links()
+        self.git("config", "core.symlinks", "true")
+        job = self.go("Build LINK x to sub/../y")
+        self.assertEqual(self.end(job)["status"], "ready")
+        os.symlink(".", self.repo / "sub", target_is_directory=True)
+        with self.assertRaisesRegex(core.VolleyError, "lead out"):
+            core.accept(job)
+        self.assertFalse(os.path.lexists(self.repo / "x"))
+
+    def test_moves_and_links_that_point_to_nothing(self):
+        self.need_links()
+        tree = Path(self.tmp.name) / "tree"
+        (tree / ".volley").mkdir(parents=True)
+        for name in "abcd":
+            (tree / name).write_text(name)
+        for name in ("taken", "gone", "old", "folder"):
+            os.symlink("nothing", tree / name)
+        (tree / ".volley/moves.txt").write_text("a -> taken\ngone\nold -> new\nb -> folder/b\nc -> a/c\nd\0 -> e\nd -> f\n")
+        undone = runner.Round.move_files(SimpleNamespace(job={"tree": str(tree)}))
+        self.assertEqual(undone, ["a -> taken", "b -> folder/b", "c -> a/c", "d\0 -> e"])
+        self.assertTrue((tree / "taken").is_symlink() and (tree / "new").is_symlink() and (tree / "f").is_file())
+        self.assertFalse(os.path.lexists(tree / "gone") or os.path.lexists(tree / "old"))
+        self.assertEqual([(tree / n).read_text() for n in "abc"], ["a", "b", "c"])
+
     def test_deleting_outside_the_allowed_paths_is_out_of_scope(self):
         (self.repo / "old.txt").write_text("old")
         self.assertEqual(self.end(self.go("MOVES", allowed_paths=["app"]))["status"], "out_of_scope")
@@ -191,6 +276,53 @@ class Case(unittest.TestCase):
         self.assertEqual(out["status"], "ready", out)
         for name in ("npm test", "Edit outside", "Edit git"):
             self.assertIn(name, out["warnings"][0])
+
+    def test_an_invalid_path_is_refused_and_the_job_goes_on(self):
+        out = self.end(self.go("NULLPATH"))
+        self.assertEqual((out["status"], out["files"]), ("ready", ["app/page.txt"]), out)
+        self.assertIn("Edit null", out["warnings"][0])
+        for bad in ("a\0b", "C:/a\0b"):
+            self.assertFalse(acp.inside(bad, self.repo), bad)
+        for error in (OSError, ValueError, RuntimeError):
+            with mock.patch.object(Path, "resolve", side_effect=error):
+                self.assertFalse(acp.inside("a", self.repo))
+        client = acp.Client(None, agents.Reader("antigravity"), None)
+        client.cwd = str(self.repo)
+        options = [{"kind": "allow_once", "optionId": "yes"}, {"kind": "reject_once", "optionId": "no"}]
+        for places, answer in (([{"path": "a"}], "yes"), ([{"path": "a"}, "../b"], "no"), ([{"path": 5}], "no"), (5, "no"), ({}, "no")):
+            got = client._decide({"toolCall": {"kind": "edit", "locations": places}, "options": options})
+            self.assertEqual(got["optionId"], answer, places)
+
+    def run_round(self, job):
+        with mock.patch.object(sys, "argv", ["runner", job]), contextlib.redirect_stderr(io.StringIO()):
+            runner.main()
+
+    def test_damaged_records_end_in_a_clear_status(self):
+        for name in ("job.json", "state.json"):
+            for damage in ("", '{"id": "v-', "[]", "{}", "\0\0"):
+                with self.subTest(name=name, damage=damage):
+                    job = self.go("NOTHING")
+                    self.end(job)
+                    (core.job_dir(job) / name).write_text(damage)
+                    before = core.result(job)  # nobody has repaired anything yet
+                    self.assertEqual(before["status"], "failed")
+                    self.assertIn(name, before["problems"][0])
+                    self.run_round(job)
+                    out = core.result(job)
+                    self.assertEqual(out["status"], "failed")
+                    self.assertIn(name, out["problems"][0])
+                    crash, result = self.events()[-2:]
+                    self.assertEqual((crash["event"], crash["where"], result["event"], result["job"], result["status"]),
+                                     ("error", "runner", "result", job, "failed"))
+                    if name == "job.json":
+                        for action in (core.accept, core.cancel, lambda j: core.reply(j, "again")):
+                            with self.assertRaisesRegex(core.VolleyError, "records of this job are damaged"):
+                                action(job)
+                    else:
+                        core.reply(job, "again")
+                        self.assertEqual(self.end(job)["status"], "no_changes")
+        self.assertEqual(self.end(self.go("Build"))["status"], "ready")  # and other jobs still start
+        core.list_jobs()
 
     def test_git_folder_is_protected_however_it_is_spelled(self):
         folder = self.repo / "copy"
@@ -646,6 +778,55 @@ class Case(unittest.TestCase):
         self.assertEqual([p.wait(60) for p in procs], [0] * 4)
         self.assertEqual(len(self.events()), 800)
 
+    @unittest.skipUnless(os.name == "nt", "only Windows needs the lock")
+    def test_no_line_is_written_without_the_lock(self):
+        log.write("first")
+        with core.locked(log.folder() / "lock") as mine, mock.patch.object(time, "sleep"):
+            self.assertTrue(mine)
+            log.write("second")  # gives up without an error
+        log.write("third")
+        self.assertEqual([e["event"] for e in self.events()], ["first", "third"])
+
+    def test_limits_of_parallel_jobs_are_all_kept(self):
+        code = ("import sys, time\nfrom agentvolley import limits\nfor i in range(25):\n"
+                "    limits.remember(sys.argv[1], {'resets_in': 5000 + i})\n    limits.forget(sys.argv[1] + 'x')\n"
+                "    limits.remember(sys.argv[1] + 'x', {'resets_in': 5000})\n    assert limits.blocked_until(sys.argv[1])")
+        core.home().mkdir(parents=True, exist_ok=True)
+        env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))
+        procs = [subprocess.Popen([sys.executable, "-c", code, "agent%d" % n], env=env) for n in range(4)]
+        self.assertEqual([p.wait(60) for p in procs], [0] * 4)
+        self.assertEqual(len(core.read_json(core.home() / "limits.json")), 8)
+
+    def test_limits_are_not_saved_without_the_lock(self):
+        core.home().mkdir(parents=True, exist_ok=True)
+        limits.remember("claude", {"resets_in": 5000})
+        with core.locked(core.home() / "limits.lock") as mine, mock.patch.object(time, "sleep"):
+            self.assertTrue(mine)
+            self.assertTrue(limits.remember("antigravity", {"resets_in": 5000}))  # the job still hears when
+            limits.forget("claude")
+        self.assertTrue(limits.blocked_until("claude"))
+        self.assertFalse(limits.blocked_until("antigravity"))
+
+    @unittest.skipUnless(os.name == "nt", "only Windows opens windows")
+    def test_no_black_window_flashes_up(self):
+        flags, real = [], subprocess.Popen
+
+        class Popen(real):
+            def __init__(self, *args, **kwargs):
+                flags.append(kwargs.get("creationflags", 0))
+                super().__init__(*args, **kwargs)
+
+        claude = json.loads(os.environ["VOLLEY_CLAUDE_CMD"])
+        with mock.patch.object(subprocess, "Popen", Popen), contextlib.redirect_stdout(io.StringIO()):
+            for look in (lambda: cli.signed_in("claude"), lambda: cli.signed_in("antigravity"), lambda: cli.live_test("claude", claude),
+                         lambda: cli.live_test("antigravity", json.loads(os.environ["VOLLEY_AGY_CMD"])), lambda: log.report(1),
+                         lambda: cli._setup("claude-code", False), lambda: cli._setup("claude-code", True)):
+                look()
+            with mock.patch.object(cli, "installed", side_effect=lambda app: app == "claude-code"):
+                cli.show_connections()
+        self.assertGreaterEqual(len(flags), 10)
+        self.assertTrue(all(f & core.NO_WINDOW for f in flags), flags)
+
     def test_logs_and_report_on_the_command_line(self):
         self.assertIn("None yet.", self.overview("logs")[1])
         self.end(self.go("BROKEN", sender="claude"))
@@ -815,6 +996,40 @@ class Case(unittest.TestCase):
             self.assertIsNone(cli.set_widget())  # setup does not mention it there
         self.assertIn("only made for Windows", shown.getvalue())
         self.assertEqual(len(shown.getvalue().splitlines()), 1)
+
+    def tool(self, name, arguments):
+        out = mcp.handle("claude", {"method": "tools/call", "params": {"name": name, "arguments": arguments}})
+        return out["isError"], json.loads(out["content"][0]["text"])
+
+    def test_wrong_types_never_start_a_job(self):
+        good = {"repo": str(self.repo), "goal": "Build"}
+        for wrong, says in (
+                ({"checks": "pytest"}, "'checks' must be a list of text"), ({"allowed_paths": "src"}, "'allowed_paths' must be a list"),
+                ({"acceptance": "works"}, "'acceptance' must be a list"), ({"checks": ["ok", 1]}, "'checks' must be a list"),
+                ({"checks": {"a": 1}}, "'checks' must be a list"), ({"goal": ["Build"]}, "'goal' must be text"),
+                ({"repo": 5}, "'repo' must be text"), ({"goal": None}, "'goal' is missing"), ({"model": 5}, "'model' must be text"),
+                ({"timeout_minutes": "30"}, "'timeout_minutes' must be a whole number"),
+                ({"timeout_minutes": True}, "'timeout_minutes' must be a whole number"),
+                ({"timeout_minutes": 1.5}, "'timeout_minutes' must be a whole number"),
+                ({"ignore_limit": "false"}, "'ignore_limit' must be true or false")):
+            with self.subTest(wrong=wrong):
+                failed, out = self.tool("volley_start", dict(good, **wrong))
+                self.assertTrue(failed)
+                self.assertIn(says, out["error"])
+        for name, wrong in (("volley_accept", {"job_id": "v-1", "partial": "no"}), ("volley_status", {"job_id": 7}), ("volley_status", {}),
+                            ("volley_status", "v-1"), ("volley_status", []), ("volley_review", dict(good, focus=["x"])), ("volley_nothing", {})):
+            with self.subTest(name=name, wrong=wrong):
+                failed, out = self.tool(name, wrong)
+                self.assertTrue(failed)
+                self.assertRegex(out["error"], "^(Wrong input|Unknown tool)")
+        self.assertFalse((core.home() / "jobs").exists())
+
+    def test_right_types_still_start_a_job(self):
+        failed, out = self.tool("volley_start", {"repo": str(self.repo), "goal": "Build", "checks": [CHECK], "allowed_paths": ["app"],
+                                                 "model": None, "timeout_minutes": 5.0})
+        self.assertFalse(failed, out)
+        self.assertEqual(self.end(out["job_id"])["status"], "ready")
+        self.assertEqual(self.tool("volley_list", None)[1]["jobs"][0]["job_id"], out["job_id"])
 
     def test_mcp_end_to_end(self):
         env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))

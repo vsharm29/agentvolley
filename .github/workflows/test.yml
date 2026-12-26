@@ -1,5 +1,5 @@
 name: test
-# Pull requests: one quick Linux test. Releases: Linux and Windows. Started by hand: macOS too.
+# Pull requests: one Linux and one Windows test. Releases: Linux and Windows. Started by hand: macOS too.
 on:
   pull_request:
   workflow_call:
@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || github.event_name == 'workflow_dispatch' && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
         python: ${{ fromJSON(github.event_name == 'pull_request' && '["3.10"]' || '["3.10", "3.13"]') }}
     runs-on: ${{ matrix.os }}
     steps:

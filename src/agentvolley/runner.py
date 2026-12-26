@@ -57,8 +57,8 @@ def read_note(tree, name, limit):
 class Round:
     def __init__(self, folder):
         self.folder = folder
-        self.job = core.read_json(folder / "job.json")
-        self.state = core.read_json(folder / "state.json")
+        self.job = core.read_record(folder / "job.json", core.JOB_KEYS)
+        self.state = core.read_record(folder / "state.json", core.STATE_KEYS)
         self.stop = None
 
     def save(self, **changes):
@@ -151,15 +151,19 @@ class Round:
             if not line:
                 continue
             old, arrow, new = line.partition(" -> ")
-            old, new = inside(old), inside(new) if arrow else None
-            if not old or arrow and (not new or new.exists()) or not (old.is_file() or old.is_symlink()):
-                if not (old and not arrow and not old.exists()):  # already gone is fine
-                    undone.append(line[:200])
-            elif arrow:
-                new.parent.mkdir(parents=True, exist_ok=True)
-                old.rename(new)
-            else:
-                old.unlink()
+            try:
+                old, new = inside(old), inside(new) if arrow else None
+                # lexists: a link that points to nothing is there too, and must not be overwritten
+                if not old or arrow and (not new or os.path.lexists(new)) or not (old.is_file() or old.is_symlink()):
+                    if not (old and not arrow and not old.exists()):  # already gone is fine
+                        undone.append(line[:200])
+                elif arrow:
+                    new.parent.mkdir(parents=True, exist_ok=True)
+                    old.rename(new)
+                else:
+                    old.unlink()
+            except (OSError, ValueError, RuntimeError):  # such as a folder that is a link to nothing, or a name that cannot be
+                undone.append(line[:200])
         return undone
 
     def absent(self, checks):
@@ -268,9 +272,11 @@ class Round:
         outside = [f for f in files if not core.in_scope(f, self.job["allowed_paths"])]
         if not files:
             return self.finish("no_changes", files=files, summary=summary, warnings=warnings)
-        if outside:  # do not execute work that broke the rules
-            return self.finish("out_of_scope", files=files, summary=summary, warnings=warnings,
-                               problems=["Changed outside the allowed paths: " + ", ".join(outside[:20])])
+        links = core.bad_links(self.job["tree"], self.job["base"], core.git(self.job["tree"], "write-tree"))
+        if outside or links:  # do not execute work that broke the rules
+            return self.finish("out_of_scope", files=files, summary=summary, warnings=warnings, problems=(
+                ["Changed outside the allowed paths: " + ", ".join(outside[:20])] if outside else [])
+                + ([core.bad_links_text(links)] if links else []))
         checks = self.run_checks(deadline)
         if self.stop:
             return self.finish(self.stop, files=files, checks=checks, problems=["Stopped while running checks."])
@@ -281,8 +287,25 @@ class Round:
                     absent=[] if passed else self.absent(checks), checks=checks, warnings=warnings)
 
 
+def give_up(folder, exc):
+    """The records are damaged, so there is no round to run. Say so in the job and in the log."""
+    log.crash(exc, "runner")
+    try:
+        state = core.read_record(folder / "state.json", core.STATE_KEYS)
+    except ValueError:
+        state = {"round": 0, "fixes": 0, "answers": 0}
+    now = time.time()
+    core.write_json(folder / "state.json", dict(state, status="failed", heartbeat=now, finished=now, problems=[str(exc)]))
+    log.write("result", job=folder.name, status="failed", error=log.clean(exc))
+
+
 def main():
-    current = Round(core.home() / "jobs" / sys.argv[1])
+    folder = core.home() / "jobs" / sys.argv[1]
+    try:
+        current = Round(folder)
+    except Exception as exc:
+        traceback.print_exc()
+        return give_up(folder, exc)
     try:
         current.run()
     except Exception as exc:  # the caller must never be left waiting

@@ -22,7 +22,7 @@ The tests use a stand-in agent, so they need no accounts and cost nothing.
 
 1. Branch from `main`, using one of these prefixes: `feat/`, `fix/`, `docs/`, `chore/`. Example: `fix/windows-cancel`.
 2. Open a pull request into `main`. Keep it to one topic.
-3. The tests must pass. Pull requests are tested on Linux, and releases on Linux and Windows.
+3. The tests must pass. Pull requests and releases are tested on Linux and Windows.
 4. Pull requests are squash-merged. The title becomes the commit message, so write it as `fix: stop child processes on Windows`.
 
 ## Guidelines

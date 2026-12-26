@@ -1,6 +1,7 @@
 """Stands in for agy or claude. Behaviour is chosen by words in the task."""
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -169,6 +170,10 @@ if "DISPUTE" in task and resumed:
     Path(".volley/dispute.md").write_text("The spec says otherwise")
 good = resumed or "BROKEN" not in task
 Path("app/page.txt").write_text("good नमस्ते\n" if good else "bad\n", encoding="utf-8")
+for name, target in re.findall(r"LINK (\S+) to (\S+)", task):
+    os.symlink(target, name)
+if "NULLPATH" in task:
+    assert not permission("edit", "Edit null", "app/\0x")
 if "MOVES" in task:
     Path(".volley/moves.txt").write_text("- `old.txt`\nmy pic.bin -> art/my pic.bin\n../outside.txt\n.git\ngone.txt\nart/x -> ../y\n")
 if "STRAY" in task:

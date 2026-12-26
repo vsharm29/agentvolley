@@ -28,6 +28,7 @@ There is no server to keep running. The app starts a small helper, and each job 
 | The check fails only because a file that Git ignores is missing | Reports a possible false alarm. The lead agent may accept with a reason, which is saved |
 | A blocked action was skipped without an error | Adds a warning to the result |
 | Files changed outside the allowed paths | The job becomes `out_of_scope`, and the checks are not run |
+| A link that leads out of the project, or into `.git` | The same, and `accept` refuses it too, even with `--force` |
 | The worker needs a decision | The job becomes `needs_input`, and your reply continues the same conversation |
 | The agents disagree | The worker can dispute a fix with evidence. After three rounds the job becomes `needs_human`, and you hear both sides and decide |
 | The other agent is slow | Its health is reported as `working`, `quiet` or `stuck`, judged by its actual output |

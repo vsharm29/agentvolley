@@ -125,6 +125,14 @@ fn is_solid(x: f64, y: f64, width: f64) -> bool {
     characters || words
 }
 
+/// Asks for the mouse only while the window is visible.
+fn mouse_if_visible<T, E>(visible: Result<bool, E>, mouse: impl FnOnce() -> Result<T, E>) -> Result<Option<T>, E> {
+    if !visible? {
+        return Ok(None);
+    }
+    mouse().map(Some)
+}
+
 /// Lets clicks on the empty parts of the window through to whatever is behind it, and notices when the screens change.
 fn watch(window: WebviewWindow) {
     let mut through = false;
@@ -138,9 +146,11 @@ fn watch(window: WebviewWindow) {
                 screens = now;
             }
         }
-        let mouse = window.cursor_position()?;
+        let Some(mouse) = mouse_if_visible(window.is_visible(), || window.cursor_position())? else {
+            return Ok(());
+        };
         // A still mouse needs a look only now and then, for when the widget itself changes size.
-        if (mouse.x, mouse.y) == still && turn % 5 != 0 || !window.is_visible()? {
+        if (mouse.x, mouse.y) == still && turn % 5 != 0 {
             return Ok(());
         }
         still = (mouse.x, mouse.y);
@@ -212,5 +222,30 @@ mod tests {
         assert!(is_solid(100.0, 90.0, BIG.0)); // the words
         assert!(!is_solid(100.0, 160.0, BIG.0)); // below the words
         assert!(!is_solid(290.0, 10.0, BIG.0)); // above the characters
+    }
+
+    #[test]
+    fn mouse_is_only_read_while_visible() {
+        let mut calls = 0;
+        let hidden = mouse_if_visible(Ok::<bool, &str>(false), || {
+            calls += 1;
+            Ok((1.0_f64, 2.0_f64))
+        });
+        assert_eq!(hidden, Ok(None));
+        assert_eq!(calls, 0);
+
+        let failed = mouse_if_visible(Err::<bool, &str>("boom"), || {
+            calls += 1;
+            Ok((1.0_f64, 2.0_f64))
+        });
+        assert_eq!(failed, Err("boom"));
+        assert_eq!(calls, 0);
+
+        let shown = mouse_if_visible(Ok::<bool, &str>(true), || {
+            calls += 1;
+            Ok((1.0_f64, 2.0_f64))
+        });
+        assert_eq!(shown, Ok(Some((1.0_f64, 2.0_f64))));
+        assert_eq!(calls, 1);
     }
 }

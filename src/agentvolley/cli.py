@@ -87,7 +87,7 @@ def show_connections():
             continue
         if app == "claude-code":
             proc = subprocess.run(agents.base_command("claude") + ["mcp", "get", "agentvolley"], stdin=subprocess.DEVNULL,
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=core.NO_WINDOW)
             says = "connected" if proc.returncode == 0 else "NOT CONNECTED"
         else:
             says = connection(config_path(app))
@@ -331,7 +331,7 @@ def _setup(app, remove):
         if not exe:
             raise core.VolleyError("'claude' was not found on PATH.")
         gone = subprocess.run([exe, "mcp", "remove", "--scope", "user", "agentvolley"], stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=core.NO_WINDOW)
         if remove:
             said = gone.stdout.decode("utf-8", "replace").strip()
             if not gone.returncode or "No MCP server" in said:  # it also fails if there was nothing to remove
@@ -339,7 +339,8 @@ def _setup(app, remove):
             print(said)
             return 1
         proc = subprocess.run([exe, "mcp", "add", "--scope", "user", "agentvolley", "--", entry["command"]] + entry["args"],
-                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              creationflags=core.NO_WINDOW)
         said = proc.stdout.decode("utf-8", "replace").strip()
         (print if proc.returncode else detail)(said)
         return proc.returncode
@@ -425,7 +426,8 @@ def live_test(agent, base):
         return live_chat(base)
     try:
         proc = subprocess.run(base + ["--output-format", "json", "-p", "Reply with only OK"], stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=420, cwd=str(Path.home()))
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=420, cwd=str(Path.home()),
+                              creationflags=core.NO_WINDOW)
     except subprocess.TimeoutExpired:
         return False, "no answer after 7 minutes. " + (core.SLOW_START if agent == "antigravity" else "")
     except OSError as exc:
@@ -440,7 +442,7 @@ def signed_in(agent):
     try:
         if agent == "claude":
             proc = subprocess.run(base + ["auth", "status"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, timeout=60)
+                                  stderr=subprocess.DEVNULL, timeout=60, creationflags=core.NO_WINDOW)
             state = json.loads(proc.stdout.decode("utf-8", "replace")).get("loggedIn")
             return state if isinstance(state, bool) else None
         if not agents.uses_acp(agent):

@@ -19,6 +19,13 @@ class AcpError(Exception):
 
 
 def inside(path, folder):
+    try:
+        return _inside(path, folder)
+    except (OSError, ValueError, RuntimeError):  # a path that cannot exist, or links that go in circles
+        return False
+
+
+def _inside(path, folder):
     path = Path(re.sub(r"^/(?=[A-Za-z]:)", "", path) if os.name == "nt" else path)  # agy also writes /C:/folder
     if not path.is_absolute():
         path = Path(folder) / path
@@ -89,7 +96,8 @@ class Client:
     def _decide(self, params):
         """Allow file work inside the worktree. Refuse everything else that needs asking."""
         tool = params.get("toolCall") or {}
-        places = [p.get("path") for p in tool.get("locations") or [] if isinstance(p, dict)]
+        places = tool.get("locations")
+        places = [p.get("path") if isinstance(p, dict) else None for p in places] if isinstance(places, list) else []
         allowed = tool.get("kind") in FILE_ACTIONS and bool(places) and all(
             isinstance(p, str) and inside(p, self.cwd) for p in places)
         wanted = ("allow_once",) if allowed else ("reject_once", "reject_always")
