@@ -141,6 +141,20 @@ class LogPrivacyCase(unittest.TestCase):
                     for word in kept:
                         self.assertIn(word, out)
 
+    def test_a_user_name_that_is_an_ordinary_word(self):
+        for user, text, clean in (
+                ("dev", "the dev server failed, see package.json devDependencies", "the dev server failed, see package.json devDependencies"),
+                ("user", "Unknown user: ask the user", "Unknown user: ask the user"),
+                ("dev", r"open C:\Users\dev\shop\x.json failed", "open <path>/x.json failed"),
+                ("dev", "open '/home/dev/My Shop/x.json' in dev mode", "open '<path>/x.json' in dev mode"),
+                ("user", "open /Users/user/shop/x.json", "open <path>/x.json"),
+                ("dev", "in /home/dev: busy", "in <path>/: busy"),
+                ("dev", "see ~dev/shop and C--Users-dev-shop", "see ~<user>/shop and C--Users-<user>-shop"),
+                ("dev", r"cannot open Users\dev\x", r"cannot open Users\<user>\x"),
+                ("bobby", "bobby failed in dev mode", "<user> failed in dev mode")):
+            with self.subTest(user=user, text=text), mock.patch.object(Path, "home", return_value=Path("/home") / user):
+                self.assertEqual(log.clean(text), clean)
+
 
 if __name__ == "__main__":
     unittest.main()

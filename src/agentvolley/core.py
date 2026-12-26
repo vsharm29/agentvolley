@@ -1,4 +1,5 @@
 """Jobs: create, inspect, answer, cancel, accept. Everything is plain files."""
+import contextlib
 import fnmatch
 import json
 import os
@@ -45,6 +46,27 @@ def retry(action):
     return action()
 
 
+@contextlib.contextmanager
+def locked(path):
+    """Keep other processes out. Gives False if one of them does not let go within a few seconds."""
+    with open(path, "ab") as lock:
+        mine = False
+        for _ in range(500):
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    lock.seek(0)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                mine = True
+                break
+            except OSError:
+                time.sleep(0.01)
+        yield mine  # closing the file releases the lock
+
+
 def write_json(path, data):
     tmp = path.with_name(path.name + ".%s.tmp" % secrets.token_hex(3))
     tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
@@ -69,6 +91,30 @@ def write_settings(path, data):
 
 def read_json(path):
     return json.loads(retry(lambda: path.read_text(encoding="utf-8")))
+
+
+JOB_KEYS = ("id", "repo", "base", "tree", "to", "from", "goal", "created", "allowed_paths", "checks", "model", "timeout_minutes")
+STATE_KEYS = ("status", "round", "fixes", "answers", "heartbeat")
+
+
+def read_record(path, keys):
+    """job.json or state.json. A ValueError says that it is damaged."""
+    try:
+        data = read_json(path)
+    except (OSError, ValueError) as exc:
+        raise ValueError("%s cannot be read (%s)" % (path.name, type(exc).__name__)) from exc
+    lost = [key for key in keys if key not in data] if isinstance(data, dict) else keys
+    if lost:
+        raise ValueError("%s is damaged, it has no %s" % (path.name, ", ".join(lost)))
+    return data
+
+
+def _records(folder):
+    try:
+        return read_record(folder / "job.json", JOB_KEYS), read_record(folder / "state.json", STATE_KEYS)
+    except ValueError as exc:
+        raise VolleyError("The records of this job are damaged: %s. Do the work yourself or "
+                          "start a new job. To clear up, the user can delete %s." % (exc, folder)) from exc
 
 
 def plain_parts(path):
@@ -214,11 +260,11 @@ def _sweep():
             shutil.rmtree(tree, ignore_errors=True)
             continue
         try:
-            state = read_json(folder / "state.json")
+            state = read_record(folder / "state.json", ("status",))
             old = time.time() - state.get("finished", time.time()) > 7 * 86400
             if state["status"] in ("accepted", "canceled") or old and state["status"] in ("reviewed", "no_changes"):
-                remove_tree(read_json(folder / "job.json"))
-        except (OSError, ValueError, KeyError):
+                remove_tree(read_record(folder / "job.json", ("repo", "tree")))
+        except (OSError, ValueError, TypeError):
             continue
 
 
@@ -357,7 +403,11 @@ def latest_job():
 
 def status(job_id):
     folder = job_dir(job_id)
-    job, state = read_json(folder / "job.json"), read_json(folder / "state.json")
+    try:
+        job, state = _records(folder)
+    except VolleyError as exc:
+        return {"job_id": job_id, "to": "unknown", "status": "failed", "goal": "(damaged records)", "minutes": 0,
+                "fix_rounds_used": 0, "problems": [str(exc)]}
     if state["status"] in ACTIVE and time.time() - state["heartbeat"] > LOST_AFTER:
         state["status"] = "lost"
         state["problems"] = ["The background runner stopped (computer restarted or slept?). See runner.log."]
@@ -409,9 +459,10 @@ NEXT = {
 
 def result(job_id):
     folder = job_dir(job_id)
-    state, out = read_json(folder / "state.json"), status(job_id)
-    if out["status"] in ACTIVE:
+    out = status(job_id)
+    if out["status"] in ACTIVE or out.get("problems"):  # running, or damaged records
         return out
+    _, state = _records(folder)
     for key in ("verdict", "summary", "dispute", "positions", "files", "checks", "problems", "warnings", "accepted_because"):
         if state.get(key):
             out[key] = state[key]
@@ -434,7 +485,7 @@ def result(job_id):
 
 def reply(job_id, message=None, user_decision=None, ignore_limit=False, timeout_minutes=None):
     folder = job_dir(job_id)
-    job, state = read_json(folder / "job.json"), read_json(folder / "state.json")
+    job, state = _records(folder)
     current = status(job_id)["status"]
     if current in ACTIVE:
         raise VolleyError("The job is still running. Wait for it, or cancel it.")
@@ -502,11 +553,11 @@ def cancel(job_id):
     if current in ACTIVE:
         (folder / "cancel").touch()
         return wait(job_id, 15)
-    state = read_json(folder / "state.json")
+    job, state = _records(folder)
     state.update(status="canceled", finished=time.time())
     write_json(folder / "state.json", state)
-    log.job("closed", read_json(folder / "job.json"), status="canceled", after=current)
-    remove_tree(read_json(folder / "job.json"))
+    log.job("closed", job, status="canceled", after=current)
+    remove_tree(job)
     return status(job_id)
 
 
@@ -544,6 +595,62 @@ def _names(root, *args):
     return [n for n in git(root, "diff", "--name-only", "--no-renames", "-z", *args).split("\0") if n]
 
 
+def _links(root, tree):
+    """The links in a git tree: name to target."""
+    found = []
+    for entry in git(root, "ls-tree", "-r", "-z", "--full-tree", tree, raw=True).split(b"\0"):
+        about, _, name = entry.partition(b"\t")
+        if about.startswith(b"120000 "):
+            found.append((name.decode("utf-8", "surrogateescape"), about.split()[2]))
+    if not found:
+        return {}
+    data, links = git(root, "cat-file", "--batch", raw=True, data=b"".join(blob + b"\n" for _, blob in found)), {}
+    for name, _ in found:
+        head, _, data = data.partition(b"\n")
+        size = int(head.split()[2])
+        links[name], data = data[:size].decode("utf-8", "surrogateescape"), data[size + 1:]
+    return links
+
+
+def _leaves(name, links):
+    """Does this link lead out of the project, or into .git? Follows the other links in the tree on the way. Goes by the
+    names alone, because the target need not exist, and it can be somewhere else once the work is accepted."""
+    todo, place = [*name.split("/")], []
+    known = {tuple(plain_parts(link)): target for link, target in links.items()}
+    for _ in range(1000):
+        if not todo:
+            return False
+        part = todo.pop(0)
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not place:
+                return True
+            place.pop()
+            continue
+        place += plain_parts(part)
+        if place[-1:] in ([".git"], ["git~1"]):  # Windows also knows .git by its short name
+            return True
+        target = known.get(tuple(place))
+        if target is not None:
+            target = target.replace("\\", "/")
+            if target.startswith("/") or re.match(r"[A-Za-z]:", target):
+                return True
+            place.pop()
+            todo = target.split("/") + todo
+    return True  # links that go in circles
+
+
+def bad_links(root, before, after):
+    """Links in the tree `after` that lead out of the project and did not do so in `before`."""
+    old, new = _links(root, before), _links(root, after)
+    return [name for name in new if _leaves(name, new) and not (old.get(name) == new[name] and _leaves(name, old))]
+
+
+def bad_links_text(names):
+    return "Links that lead out of the project are not allowed: " + ", ".join(names[:20])
+
+
 def _merge(root, job_id, commits, drafts):
     """Merge in a throwaway worktree. Returns the merged tree, or the files that clash."""
     place = home() / "worktrees" / (job_id + "-merge-" + secrets.token_hex(2))
@@ -566,7 +673,7 @@ def accept(job_id, force=False, partial=False, reason=None):
     """Combine the verified work with the user's checkout as it is now. Never commits.
     A reason lets an agent take work whose check only failed for want of an ignored file."""
     folder = job_dir(job_id)
-    job, state = read_json(folder / "job.json"), read_json(folder / "state.json")
+    job, state = _records(folder)
     current = status(job_id)["status"]
     excused = current == "checks_failed" and bool(state.get("absent")) and len((reason or "").strip()) >= 10
     unfinished = partial and current in ("limit_reached", "timed_out", "failed", "lost") and job.get("kind") != "review"
@@ -586,6 +693,9 @@ def accept(job_id, force=False, partial=False, reason=None):
         theirs = git(root, "write-tree", env=env)
     finally:
         _drop(index)
+    links = bad_links(root, job["base"], theirs)
+    if links:  # not even with force
+        raise VolleyError(bad_links_text(links) + ". Nothing was changed.")
     now = _snapshot(root)
     commits = [git(root, "commit-tree", tree, "-p", job["base"], "-m", "volley", env=IDENTITY)
                for tree in (now + "^{tree}", theirs)]
@@ -599,6 +709,9 @@ def accept(job_id, force=False, partial=False, reason=None):
                         "yours first. The other changed files are in the patch. If the two versions express different "
                         "decisions, settle that with reply first. Run the checks, then cancel this job.",
                 "patch": str(folder / "changes.patch")}
+    links = bad_links(root, now, merged)  # two harmless links can lead out together
+    if links:
+        raise VolleyError(bad_links_text(links) + ". Nothing was changed.")
     gone = _names(root, "--diff-filter=D", now, merged)
     _write_files(root, merged, _names(root, "--diff-filter=d", now, merged))
     for name in gone:
@@ -626,8 +739,8 @@ def list_jobs(limit=20):
     found = []
     for path in folder.glob("v-*/state.json") if folder.exists() else []:
         try:
-            found.append((read_json(path.parent / "job.json")["created"], path.parent.name))
-        except (OSError, ValueError, KeyError):
+            found.append((read_record(path.parent / "job.json", ("created",))["created"], path.parent.name))
+        except ValueError:
             continue
     return [status(name) for _, name in sorted(found, reverse=True)[:limit]]
 

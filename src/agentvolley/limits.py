@@ -41,6 +41,10 @@ def _file():
     return core.home() / "limits.json"
 
 
+def _lock():
+    return core.home() / "limits.lock"
+
+
 def _load():
     try:
         return json.loads(_file().read_text(encoding="utf-8"))
@@ -51,14 +55,19 @@ def _load():
 def remember(agent, limit):
     """Returns the time of the reset, as seconds since 1970, or None if it is not known."""
     known = limit.get("resets_at") or (time.time() + limit["resets_in"] if limit.get("resets_in") is not None else None)
-    core.write_json(_file(), dict(_load(), **{agent: {"until": known or time.time() + UNKNOWN_RESET, "known": bool(known)}}))
+    with core.locked(_lock()) as mine:  # another job may be saving the limit of the other agent
+        if mine:
+            core.write_json(_file(), dict(_load(), **{agent: {"until": known or time.time() + UNKNOWN_RESET, "known": bool(known)}}))
     return known
 
 
 def forget(agent):
-    data = _load()
-    if data.pop(agent, None):
-        core.write_json(_file(), data)
+    if agent not in _load():
+        return
+    with core.locked(_lock()) as mine:
+        data = _load()
+        if mine and data.pop(agent, None):
+            core.write_json(_file(), data)
 
 
 def blocked_until(agent):

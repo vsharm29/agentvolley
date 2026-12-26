@@ -1,9 +1,11 @@
 ---
 name: agentvolley
-description: Delegate a self-contained coding task to Antigravity in the background and verify the result. Use when the user says to ask, delegate to or hand over to Antigravity, or when UI, boilerplate, tests or bulk edits can run in parallel with your own work.
+description: Delegate a self-contained coding task to Antigravity or Claude in the background and verify the result. Use when the user says to ask, delegate to or hand over to Antigravity or Claude, or when UI, boilerplate, tests or bulk edits can run in parallel with your own work.
 ---
 
 # Delegate with AgentVolley
+
+Works both ways: Claude can hand work to Antigravity, and Antigravity can hand work to Claude.
 
 1. **Decide.** Delegate self-contained work. Keep architecture, security and risky business logic. Do very small edits yourself.
 2. **Start.** Call `volley_start`. The worker cannot see this chat, so put everything it needs in `goal`. Always set `allowed_paths` and `checks`. Install dependencies in the check if needed (`npm ci && npm test`).
@@ -18,4 +20,7 @@ description: Delegate a self-contained coding task to Antigravity in the backgro
    - `limit_reached`: do not retry. Take the good parts with `partial`, finish the rest yourself and tell the user. Ask first if it was a review.
    - `needs_human`: stop, show the user both sides fairly, and pass on their answer as `user_decision`.
 6. **Second opinion.** Call `volley_review` to have your own work checked instead of done. Verify each point before you act on it.
-7. **Report** what changed, which checks passed and any warnings.
+7. **Ask or answer about help.**
+   - `volley_ask`: when the user asks "Does Claude need help?" or "Does Antigravity need help?", call it and show the user the answer. It is about a chat working in the other app right now. Use it only when the user asks, never unprompted, and do not look at the project or at jobs instead. If it returns status `choose`, let the user pick the chat and call again with `chat`; if `waiting`, call again with `question_id`.
+   - `volley_answer`: when a message from AgentVolley in this chat asks whether you need help, call it before your next step with `question_id`, `needs_help` and an `answer` of one to three sentences. If you need help, hand that part over with `volley_start` and stay in charge.
+8. **Report** what changed, which checks passed and any warnings.

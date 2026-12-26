@@ -41,6 +41,13 @@ PATHS = [re.compile(p) for p in (
     r"""(?<![\w/\\.>])/(?!/)(?:[^\\/\s:*?"'<>|;,]+/)+([^\\/\s:*?"'<>|;,)]*)""")]
 
 
+# User names that are also ordinary words in error messages. Outside a path they give nobody away.
+ORDINARY = frozenset("""account admin administrator agent app build builder ci claude client code container data default deploy
+    desktop dev developer docker git github guest home host local localhost main master me node nobody owner play postgres project
+    python root runner server service shell student system temp test tester ubuntu user username users vagrant vscode web windows
+    work worker www""".split())
+
+
 def folder():
     from .core import home  # core needs this module
     return home() / "logs"
@@ -64,7 +71,9 @@ def clean(text, *private):
         text = pattern.sub(_short, text)
     user = Path.home().name
     if len(user) > 2:
-        text = re.sub(r"(?<![A-Za-z0-9])%s(?![A-Za-z0-9])" % re.escape(user), "<user>", text, flags=re.I)
+        # Also in what is left of a path, such as ~dev/x or the C--Users-dev-shop that Claude Code makes of one
+        before = r"(?:(?<=\busers[\\/-])|(?<=\bhome[\\/-])|(?<=~))" if user.lower() in ORDINARY else r"(?<![A-Za-z0-9])"
+        text = re.sub(before + r"%s(?![A-Za-z0-9])" % re.escape(user), "<user>", text, flags=re.I)
     return " ".join(text.split())[:400]
 
 
@@ -88,17 +97,12 @@ def _append(path, line):
         with open(path, "ab") as out:
             out.write(data)
         return
-    import msvcrt
-    with open(path.with_name("lock"), "ab") as lock:
-        for _ in range(500):
-            try:
-                lock.seek(0)
-                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-                break
-            except OSError:
-                time.sleep(0.01)
+    from .core import locked  # core needs this module
+    with locked(path.with_name("lock")) as mine:
+        if not mine:
+            return  # better to lose this line than to damage those of another job
         with open(path, "ab") as out:
-            out.write(data)  # closing the lock file releases the lock
+            out.write(data)
 
 
 def write(event, **fields):
@@ -212,9 +216,10 @@ def explain(e):
 
 def _version(agent):
     from . import agents
+    from .core import NO_WINDOW
     try:
         proc = subprocess.run((agents.base_command(agent) or []) + ["--version"], stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20, creationflags=NO_WINDOW)
         text = proc.stdout.decode("utf-8", "replace").strip()
         return clean(text.splitlines()[0])[:60] if proc.returncode == 0 and text else "unknown"
     except (OSError, subprocess.TimeoutExpired):

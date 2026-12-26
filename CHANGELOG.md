@@ -4,6 +4,27 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-26
+
+Fixes only.
+
+### Security
+
+- Finished work with a link that leads out of the project, or into `.git`, is no longer offered or accepted. Links that stay inside the project keep working.
+- The tools refuse input of the wrong type with a clear message, and start no job. Before, a check given as plain text such as `pytest` was run as the commands `p`, `y`, `t` and so on.
+
+### Fixed
+
+- Two jobs that finish at the same time no longer overwrite each other's usage limits.
+- On Windows, a line in the history is left out if the file stays locked, instead of being mixed with the lines of another job.
+- A job whose own records are damaged ends as `failed` and says why. It no longer stops other jobs from starting.
+- An invalid path from Antigravity is refused and no longer ends its session.
+- Renaming a file for the worker no longer overwrites a link that points to nothing.
+- `volley doctor`, `volley setup` and `volley report` no longer flash up black windows on Windows.
+- A user name that is an ordinary word, such as `dev` or `user`, is no longer cut out of error messages in the history. Paths stay hidden.
+- The widget no longer checks the mouse while it is hidden.
+- The skill text explains that AgentVolley works in both directions, and how to ask whether the other agent needs help.
+
 ## [0.2.1] - 2026-12-26
 
 Ask whether the other one needs help.
@@ -97,7 +118,8 @@ First release.
 - Antigravity is told not to run commands that are not approved. Trying one ended the run without any work done.
 - `volley doctor --live` shows the real error message.
 
-[Unreleased]: https://github.com/vsharm29/agentvolley/compare/v0.2.1...main
+[Unreleased]: https://github.com/vsharm29/agentvolley/compare/v0.2.2...main
+[0.2.2]: https://github.com/vsharm29/agentvolley/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/vsharm29/agentvolley/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/vsharm29/agentvolley/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/vsharm29/agentvolley/compare/v0.1.1...v0.1.2
