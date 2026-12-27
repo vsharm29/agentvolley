@@ -20,6 +20,7 @@ AgentVolley lets Claude and Antigravity hand coding tasks and reviews to each ot
 - `src/agentvolley/acp.py`: drives `agy acp` (JSON-RPC over stdio) and limits file actions to the worktree.
 - `src/agentvolley/agents.py`: builds agent commands, recognises sign-out text, and reads agent output.
 - `src/agentvolley/ask.py`: questions to the chat that is working in the other app.
+- `src/agentvolley/chats.py`: finds and reads the earlier chats of both apps, for `volley_chats`. Only reads, and never logs their text.
 - `src/agentvolley/cli.py`: `volley` CLI, including `setup` and `doctor`.
 - `src/agentvolley/core.py`: manages jobs (`start`, `review`, `status`, `wait`, `result`, `reply`, `cancel`, `accept`) using plain files and git worktrees.
 - `src/agentvolley/hook.py`: script the apps run at each step; stands alone and must stay fast.
@@ -34,6 +35,7 @@ AgentVolley lets Claude and Antigravity hand coding tasks and reviews to each ot
 - `widget/`: source of the desktop widget for Windows (Tauri). Only the finished program goes into the Windows package. It only reads `~/.agentvolley`. `ui/moods.mjs` decides what to show.
 - `tests/fake_agent.py`: stand-in for `agy` and `claude` used by the tests.
 - `tests/test_ask.py`: tests for `ask.py`.
+- `tests/test_chats.py`: tests for `chats.py`, with made-up chats.
 - `tests/test_hook.py`: tests for `hook.py`.
 
 ## Rules

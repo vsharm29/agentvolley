@@ -1,4 +1,5 @@
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -154,6 +155,24 @@ class LogPrivacyCase(unittest.TestCase):
                 ("bobby", "bobby failed in dev mode", "<user> failed in dev mode")):
             with self.subTest(user=user, text=text), mock.patch.object(Path, "home", return_value=Path("/home") / user):
                 self.assertEqual(log.clean(text), clean)
+
+    def test_hide_secrets_keeps_the_rest(self):
+        text = "Mail me@shop.example\nC:\\Users\\me\\shop\\a.py " + "x" * 5000
+        self.assertEqual(log.hide_secrets(text), text)
+        self.assertEqual(log.hide_secrets("token = abc123"), "token = <secret>")
+
+    def test_hide_secrets_after_a_colon(self):
+        for name in ("client_secret", "access_token", "pwd", "DB_PASSWD"):
+            self.assertEqual(log.hide_secrets(name + ": hunter2 x"), name + ": <secret> x")
+        for text in ("max_tokens: 4096", "the token: it expires"):
+            self.assertEqual(log.hide_secrets(text), text)
+
+    def test_long_text_is_quick(self):
+        for text in ("abcdefghij" * 3000, "a-" * 5000):  # took minutes when a rule started again at each character
+            began = time.perf_counter()
+            self.assertEqual(log.hide_secrets(text), text)
+            self.assertLess(time.perf_counter() - began, 1)
+        self.assertEqual(log.hide_secrets("run --db-password=abc x"), "run --db-password=<secret> x")
 
 
 if __name__ == "__main__":

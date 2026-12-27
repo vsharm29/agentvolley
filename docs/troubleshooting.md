@@ -54,6 +54,13 @@ Possible reasons:
 - The other chat is waiting for you, not working on a turn.
 - Its last sign of life was more than 30 minutes ago.
 
+## An earlier chat is missing or cannot be read
+
+- It began in another folder. Only chats about the project you are in are shown.
+- It is a normal chat on claude.ai or in Claude Desktop. Only Claude Code chats can be read.
+- "An update of the app may have changed it": the app keeps its chats in a new way. Update AgentVolley, or [open an issue](https://github.com/vsharm29/agentvolley/issues).
+- "This chat is about another project": the app is working in a different folder. Ask in a chat that is open in this project.
+
 ## The other one did not answer in time
 
 A busy chat can only answer between two steps. It was probably inside a long step, or waiting for a permission click. Ask again once it moves on.

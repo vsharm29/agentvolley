@@ -9,7 +9,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import __version__, acp, agents, ask, core, hooks, log, mcp, rules, runner, widget
+from . import __version__, acp, agents, ask, chats, core, hooks, log, mcp, rules, runner, widget
 
 APPS = ("claude-code", "claude-desktop", "antigravity")
 NAMES = {"claude-code": "Claude Code", "claude-desktop": "Claude Desktop", "antigravity": "Antigravity", "claude": "Claude"}
@@ -554,6 +554,32 @@ def show_logs(days, errors):
     return 0
 
 
+def show_chats(found):
+    if "messages" in found:
+        title("%s (page %d of %d)" % (found["title"], found["page"], found["pages"]))
+        for m in found["messages"]:
+            print("\n%s\n%s" % (paint("You" if m["who"] == "user" else NAMES[found["app"]], "1"), m["text"]))
+            if m.get("shortened"):
+                hint("(%s kept only a part of this message.)" % NAMES[found["app"]])
+        return 0
+    title("Chats with %s about this project" % NAMES[found["app"]])
+    for c in found["chats"]:
+        row(True if c["readable"] else None, c["when"] or "", "%s  %s" % (c["chat"][:8], c["title"]))
+        for text in c.get("excerpts") or []:
+            hint("      " + text)
+    if not found["chats"]:
+        print("  None found.")
+    if found["more"]:
+        hint("  And %d more." % found["more"])
+    if found["not_readable"]:
+        hint("  %d without readable text." % found["not_readable"])
+    print()
+    hint("Read one with `volley chats %s ID`. AgentVolley keeps no copy." % found["app"])
+    if found.get("warning"):
+        row(False, "Incomplete", found["warning"])
+    return 0
+
+
 def main(argv=None):
     global verbose
     if sys.platform == "win32" and sys.stdout.isatty():
@@ -601,6 +627,12 @@ def main(argv=None):
     p.add_argument("question")
     p.add_argument("needs_help", choices=("yes", "no"))
     p.add_argument("text")
+    p = sub.add_parser("chats", help="find and read your earlier chats about this project")
+    p.add_argument("app", choices=agents.AGENTS)
+    p.add_argument("chat", nargs="?", help="read this chat, an id from the list")
+    p.add_argument("--search", metavar="WORDS", help="only chats that contain all of these words")
+    p.add_argument("--page", type=int, default=1)
+    p.add_argument("--repo", default=".")
     p = sub.add_parser("logs", help="show what was handed over, and how it went")
     p.add_argument("--errors", action="store_true", help="only the problems")
     p.add_argument("--days", type=int, default=30)
@@ -659,6 +691,8 @@ def main(argv=None):
             return 0 if set_widget(not a.off) else 1
         if a.cmd == "doctor":
             return doctor(a.live)
+        if a.cmd == "chats":
+            return show_chats(chats.look(str(Path(a.repo).resolve()), a.app, search=a.search, chat=a.chat, page=a.page))
         if a.cmd == "logs":
             return show_logs(a.days, a.errors)
         if a.cmd == "report":

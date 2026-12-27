@@ -131,6 +131,12 @@ Yes. `volley logs` shows the history, and `volley logs --errors` only the proble
 </details>
 
 <details>
+<summary><b>Can one app see what I discussed with the other?</b></summary>
+
+Yes, if you ask for it. Say "What did I discuss with Antigravity about the login page?" in Claude, or the same about Claude in Antigravity. It finds the chats about this project that fit. If there are several, you choose which one to read. Nothing is changed or copied. The app you ask sends what it reads to its AI model, like everything else in that chat. Passwords and keys are hidden, but no filter is perfect.
+</details>
+
+<details>
 <summary><b>How do I update it?</b></summary>
 
 Quit Claude and Antigravity. Run `pip install --upgrade agentvolley` on Windows or `pipx upgrade agentvolley` on macOS and Linux, then `volley setup`.

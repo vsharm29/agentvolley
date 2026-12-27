@@ -21,17 +21,20 @@ VALUE = r"""(?:"[^"]*"|'[^']*'|[^\s"',;&}]+)"""
 # Each rule: what to look for, and what to put there. The order matters.
 RULES = [(re.compile(pattern, re.I), new) for pattern, new in (
     (r"(?<=[\w:])\\\\(?=[\w.])", r"\\"),  # JSON doubles the backslashes
-    (r"(\w+://)[^\s/@]+@", r"\1<secret>@"),
+    (r"(\b\w+://)[^\s/@]+@", r"\1<secret>@"),
     (r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", "<email>"),
     (r"(authorization[\"']?\s*[:=]\s*[\"']?(?:(?:bearer|basic|token)\s+)?)[^\s\"',]+", r"\1<secret>"),
     (r"\b(bearer|basic)\s+(?=\S*\d)[\w.~+/=-]{6,}", r"\1 <secret>"),
-    (r"(\b%s\s*=\s*)%s" % (NAMED, VALUE), r"\1<secret>"),
+    (r"((?<![\w-])%s\s*=\s*)%s" % (NAMED, VALUE), r"\1<secret>"),
     (r"([\"']%s[\"']\s*:\s*)%s" % (NAMED, VALUE), r"\1<secret>"),
-    (r"(\b(?:[\w-]*api[_-]key|password)\s*:\s*)%s" % VALUE, r"\1<secret>"),
+    (r"((?<![\w-])(?:[\w-]*api[_-]key|[\w-]*password)\s*:\s*)%s" % VALUE, r"\1<secret>"),
     (r"\b(?:sk-|[sr]k_(?:live|test)_|gh[pousr]_|github_pat_|glpat-|pypi-|npm_|hf_|gsk_|sbp_|xai-|xox[abprs]-|AIza|ya29\.|A[KS]IA|eyJ)"
      r"[\w.\-]{8,}", "<secret>"),
     (r"file:///?(?=[a-z]:)|file://(?=/)", ""),
     (r"\\\\\?\\", ""))]
+# Only what looks like a key, because "token: it expires" is an ordinary sentence
+AFTER_COLON = re.compile(r"""((?<![\w-])%s\s*:\s*)(?=["']?[^\s"',;]*\d)(?=["']?[^\s"',;]*[a-z])%s""" % (NAMED, VALUE), re.I)
+KEY_BLOCK = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S)
 START = r"(?:[A-Za-z]:[\\/]|\\\\[^\\/\s]+\\|/(?!/))"
 PATHS = [re.compile(p) for p in (
     r'(?<=")%s(?:[^"\\/:*?<>|]+[\\/])*([^"\\/:*?<>|]*)(?=")' % START,  # in quotes there may be spaces
@@ -75,6 +78,15 @@ def clean(text, *private):
         before = r"(?:(?<=\busers[\\/-])|(?<=\bhome[\\/-])|(?<=~))" if user.lower() in ORDINARY else r"(?<![A-Za-z0-9])"
         text = re.sub(before + r"%s(?![A-Za-z0-9])" % re.escape(user), "<user>", text, flags=re.I)
     return " ".join(text.split())[:400]
+
+
+def hide_secrets(text):
+    """Take passwords and keys out of a text that the user wants to read, and leave everything else as it is."""
+    text = AFTER_COLON.sub(r"\1<secret>", KEY_BLOCK.sub("<secret>", text))
+    for pattern, new in RULES:
+        if "<secret>" in new:
+            text = pattern.sub(new, text)
+    return text
 
 
 def _name(repo):

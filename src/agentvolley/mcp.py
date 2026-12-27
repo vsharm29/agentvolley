@@ -2,7 +2,7 @@
 import json
 import sys
 
-from . import __version__, agents, ask, core, log, rules
+from . import __version__, agents, ask, chats, core, log, rules
 
 PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 INSTRUCTIONS = """AgentVolley hands a whole coding task to another agent, which works in the background in its own git worktree.
@@ -17,6 +17,8 @@ INSTRUCTIONS = """AgentVolley hands a whole coding task to another agent, which 
 - To have work checked rather than done, use volley_review. Use it when the user or the project rules ask for a second opinion.
 - "Does Claude need help?" or "Does Antigravity need help?" is about a chat that is working in the other app right now:
   call volley_ask, only when the user asks, and show them the answer. Do not look at the project or at jobs instead.
+- "What did I discuss with Antigravity?" (or Claude) is about earlier chats in the other app: call volley_chats, only when the
+  user asks. Search first if they name a topic. If several chats fit, show them and let the user choose. Say what you did not read.
 - When a message from AgentVolley asks whether you need help, answer it with volley_answer before your next step.
 - Always pass allowed_paths and checks. The checks are run by AgentVolley, not by the worker.
 - The worktree is a fresh checkout. Files that Git ignores are not in it (data, settings, installed dependencies). If the
@@ -127,6 +129,15 @@ def tools(me):
               {"repo": {"type": "string", "description": "Absolute path of the git repository"},
                "rule": {"type": "string", "description": "One plain sentence, e.g. Keep src/orders with Claude."},
                "forget": {"type": "boolean", "description": "Remove this rule instead", "default": False}}, ["repo", "rule"]),
+        _tool("volley_chats", "Look up what the user discussed with %s in earlier chats of this project: list them, search them, or read "
+              "one. Use it only when the user asks about such a chat, never by yourself. Changes nothing." % name, {
+            "repo": {"type": "string", "description": "Absolute path of the project folder you are working in"},
+            "app": {"type": "string", "enum": ["antigravity", "claude"],
+                    "description": "Whose chats" + (". Default: %s" % other if other else "")},
+            "search": {"type": "string", "description": "Only chats that contain all of these words"},
+            "chat": {"type": "string", "description": "Read this chat. An id from the list"},
+            "page": {"type": "integer", "minimum": 1, "default": 1, "description": "Long chats have several pages, oldest first"},
+        }, ["repo"] + ([] if other else ["app"]), True),
         _tool("volley_list", "The 8 newest jobs, of all projects.", {}, [], True),
     ]
 
@@ -170,6 +181,9 @@ def call(me, name, args):
     if name == "volley_ask":
         return ask.ask(args["repo"], args.get("to") or {"claude": "antigravity", "antigravity": "claude"}.get(me), me,
                        args.get("chat"), args.get("question_id"))
+    if name == "volley_chats":
+        return chats.look(args["repo"], args.get("app") or {"claude": "antigravity", "antigravity": "claude"}.get(me), me,
+                          args.get("search"), args.get("chat"), args.get("page", 1))
     if name == "volley_answer":
         return ask.answer(args["question_id"], args["needs_help"], args["answer"])
     if name == "volley_wait":
