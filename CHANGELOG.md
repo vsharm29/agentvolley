@@ -4,6 +4,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ## [Unreleased]
 
+### Added
+
+- Ask one app what you discussed with the other: "What did I discuss with Antigravity about ads?" It finds your earlier chats about the project and reads the one you choose, in both directions. `volley chats` does the same in a terminal.
+
+### Fixed
+
+- Taking keys out of error messages is no longer slow when a message holds a very long word.
+
 ## [0.2.2] - 2026-12-26
 
 Fixes only.

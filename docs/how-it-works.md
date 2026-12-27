@@ -85,6 +85,25 @@ The hook is `src/agentvolley/hook.py`. At each step it notes which chat is worki
 
 Questions and answers are small files in `~/.agentvolley/questions`. They are deleted at the first new message in any chat after a day, and at once with `--no-questions` or `--remove`. The history of handovers gets the events `asked` and `answered` without any text. The tools `volley_ask` (asks and waits) and `volley_answer` (used by the busy chat) work like the other volley tools and may need to be allowed once in the app.
 
+## Looking up earlier chats
+
+When you ask "What did I discuss with Antigravity about ads?", Claude calls `volley_chats`. It lists the chats about this project, searches them, or reads one in pages. Antigravity does the same with your Claude Code chats. `volley chats antigravity --search ads` does it in a terminal.
+
+`src/agentvolley/chats.py` reads the files in which the apps keep their chats, and only reads them:
+
+| App | Which project | Text |
+|---|---|---|
+| Antigravity | `conversation_summaries.db` in `~/.gemini/antigravity`, `antigravity-cli` and `antigravity-ide` | `transcript_full.jsonl` of the chat, or `transcript.jsonl` if there is no other |
+| Claude Code | The folder in which the chat began | `~/.claude/projects` |
+
+You get your messages and the agent's replies. Left out are what the agent thought, ran and read, messages the apps insert, helper chats, and AgentVolley's own jobs. A chat belongs to the project if it began in its folder, in a folder inside it, or in another git worktree of it. So does a separate project inside its folder. Without Git, or if the project is your home folder, only that exact folder counts.
+
+Limits:
+
+- Normal chats on claude.ai and in Claude Desktop outside Claude Code are not in these files.
+- Antigravity keeps no text of some chats, and shortens some long messages. Both are marked.
+- The format belongs to the apps. If an update changes it, you are told that the chat cannot be read.
+
 ## Who can send, who can receive
 
 | | Sends tasks | Receives tasks | Can ask | Can be asked |
@@ -105,6 +124,7 @@ The agents do all of this for you. The commands are for looking under the hood.
 | `volley setup --project` | Add delegation rules to the project you are in, for the whole team |
 | `volley setup --no-auto` / `--remove` | Stop delegating unasked, or undo everything setup did |
 | `volley setup --questions` / `--no-questions` | Turn on questions about work in progress without asking, or remove the hooks |
+| `volley chats <agent> [id] --search WORDS --page N` | Find and read your earlier chats with `antigravity` or `claude` about this project |
 | `volley start <agent> "<goal>" --allow PATH --check CMD` | Give a task to `antigravity` or `claude` |
 | `volley review <agent> "<focus>" --since COMMIT` | Get a second opinion on your current changes |
 | `volley status [job]` / `volley list` | See progress |

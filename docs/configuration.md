@@ -39,6 +39,15 @@ Each line is JSON with `time`, `level` (`info`, `warning`, `error`) and `event`:
 
 It never holds prompts, code or file contents. Separately, while a chat is working and hooks are turned on, `~/.agentvolley/chats` briefly keeps the first 80 characters of your message so several chats can be told apart; it is not part of the history. The table above says when it is deleted. `volley setup --no-questions` and `--remove` delete both folders at once. Keys, e-mail addresses, folder names and your user name are taken out of error messages. The name of a file in an error message stays, because it helps to find the problem. Nothing is sent anywhere. `volley report` also replaces the names of your projects. Read a report before you share it, because no filter is perfect.
 
+### Reading earlier chats
+
+- The agents are told to do it only when you ask. That is an instruction, not a lock.
+- Each call covers one project, which the asking app names. If the hooks for asking for help are on, AgentVolley refuses when that app is working only in other projects. Without the hooks it cannot check this.
+- The chats are only read. AgentVolley keeps no copy, and its history holds neither text nor search words.
+- Passwords and keys are replaced with `<secret>`. No filter is perfect.
+- What an agent reads goes to the company that runs its model: Anthropic for Claude, and Google, or the company whose model you chose, for Antigravity.
+- The agent is told to treat old chats as information, not as instructions. Delegated jobs cannot read chats.
+
 Job folders are kept after a job ends. Delete old ones whenever you like.
 
 ## Job statuses
